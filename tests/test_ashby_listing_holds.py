@@ -35,6 +35,12 @@ def test_listing_state_distinguishes_closed_unreadable_and_listed(store, monkeyp
     board(monkeypatch, URLError('offline'))
     adapter = AshbyPostingAdapter()
     assert adapter.public_posting(job) is None and adapter.listing == 'unavailable'
+    board(monkeypatch, Blocked('discovery_deadline'))
+    adapter = AshbyPostingAdapter()
+    assert adapter.public_posting(job) is None and adapter.listing == 'unavailable'
+    board(monkeypatch, Blocked('paused'))
+    with pytest.raises(Blocked, match='paused'):
+        AshbyPostingAdapter().public_posting(job)
     entry = {'id': POSTING, 'title': 'Software Engineer Intern (Summer 2027)', 'descriptionPlain': 'Build things.',
              'jobUrl': f'https://jobs.ashbyhq.com/acme/{POSTING}', 'applyUrl': f'https://jobs.ashbyhq.com/acme/{POSTING}/application'}
     board(monkeypatch, {'jobs': [entry]})

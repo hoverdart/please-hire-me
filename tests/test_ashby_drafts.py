@@ -470,6 +470,11 @@ def test_human_wait_observes_sent_request_with_lingering_frame_without_restartin
 @pytest.mark.parametrize('mode',['complete','lingering_frame','bad_ack','changed_payload','changed_field','timeout','pause'])
 def test_browser_human_handoff_preserves_one_intent_and_exact_native_submission(store,monkeypatch,surveys,mode):
     monkeypatch.setattr('hireme.browser.public_host',lambda host:True)
+    # Keep the official board read local; a live API call made this test
+    # depend on runner network latency.
+    def unreadable_board(self,job,**kwargs):
+        self.listing='unavailable'
+    monkeypatch.setattr('hireme.ats_adapters.AshbyPostingAdapter.public_posting',unreadable_board)
     job={'id':digest(REQ),'url':f'https://jobs.ashbyhq.com/acme/{REQ}','host':'jobs.ashbyhq.com',
          'company':'Acme','title':'Software Engineer Intern Summer 2027','description':'Build Python software.',
          'location':'San Francisco, United States','source':'fixture'}
@@ -1470,7 +1475,11 @@ for(const [command,payload] of Object.entries({lookup,save})){
         b.page.goto(d.job['url'])
         b.page.evaluate("document.dispatchEvent(new Event('lookup'))")
         b.page.locator('html[data-completed=lookup]').wait_for()
-        b.page.wait_for_timeout(100)
+        # The lookup response is observed after the page's fetch resolves;
+        # wait for it rather than a fixed delay that slow runners overrun.
+        deadline=time.monotonic()+5
+        while not d.locations and time.monotonic()<deadline:
+            b.page.wait_for_timeout(50)
         assert d.locations
         d.enable(b,proof['answers'],proof)
         b.page.evaluate("document.dispatchEvent(new Event('save'))")
