@@ -55,6 +55,30 @@ def test_screening_window_query_reads_only_the_covering_index(store):
         assert 'COVERING INDEX jobs_screening' in plan, plan
 
 
+def test_near_ready_holds_rotate_ahead_of_policy_exclusions(store, job):
+    from hireme.worker import SCREENING_QUERY,_application_ids
+
+    with store.transaction():
+        for number in range(60):
+            jid=f'held-{number:02d}'
+            store.upsert_job({**job,'id':jid,'url':job['url']+str(number)})
+            store.db.execute("UPDATE jobs SET status='blocked' WHERE id=?",(jid,))
+            category,reason=(('limits','prior_application_scan_incomplete') if number<4 else
+                             ('eligibility','seniority_mismatch') if number<20 else ('eligibility','internship_out_of_scope'))
+            store.db.execute("INSERT INTO job_holds VALUES(?,?,?,?,?,?,?,?)",(jid,category,reason,'',0,None,'{}','2026-01-01'))
+        store.upsert_job({**job,'id':'new-0','url':job['url']+'new'})
+    query=SCREENING_QUERY+" AND (jobs.id LIKE 'held-%' OR jobs.id LIKE 'new-%')"
+    ids,_,deferred,cursor=_application_ids(store,query,(),[],budget=13)
+    # 12 backlog slots: 3 stable, then near-ready holds before policy exclusions.
+    assert ids[0]=='new-0' and ids[1:5]==['held-00','held-01','held-02','held-03']
+    assert sum('held-04'<=jid<'held-20' for jid in ids)==3 and sum('held-20'<=jid<'held-99' for jid in ids)==5
+    assert deferred==48 and cursor['near_job_id']=='held-03'
+    store.event('screening_backlog_cursor','worker',cursor)
+    again,_,_,_=_application_ids(store,query,(),[],budget=13)
+    assert again[1:5]==['held-00','held-01','held-02','held-03']
+    assert set(again[5:])&set(ids[5:])==set()
+
+
 def test_paused_workday_postings_cannot_fill_the_screening_window(store, job):
     from hireme.worker import _application_ids
 

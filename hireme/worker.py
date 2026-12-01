@@ -33,9 +33,14 @@ def _recorded_outcome(store, job_id, fallback):
 # scope. They rotate through their own smaller share of the backlog window so
 # that holds a settings, facts or policy change can release are seen sooner.
 STABLE_HOLDS=frozenset({'seniority_mismatch','fulltime_out_of_scope'})
+# Everything that is not a policy exclusion: transient failures, company and
+# mail limits, missing answers, accounts and reviews. Few, and the likeliest
+# to become applications, so they rotate on their own cursor.
+NEAR_CATEGORIES=frozenset({'transient','limits','mail','information','account','mapping','documents','review'})
 # Served from the jobs_screening covering index; keep its columns in step.
-SCREENING_QUERY=("SELECT id,url,status,(SELECT reason FROM job_holds WHERE job_id=jobs.id) AS hold_reason FROM jobs "
-                 "WHERE status IN ('discovered','blocked','prepared') AND id NOT IN (SELECT job_id FROM job_decisions)")
+SCREENING_QUERY=("SELECT jobs.id,jobs.url,jobs.status,h.reason AS hold_reason,h.category AS hold_category FROM jobs "
+                 "LEFT JOIN job_holds h ON h.job_id=jobs.id "
+                 "WHERE jobs.status IN ('discovered','blocked','prepared') AND jobs.id NOT IN (SELECT job_id FROM job_decisions)")
 
 
 def _rotation(ids,cursor,count):
@@ -55,7 +60,7 @@ def _application_ids(store,query,selected,scope,prefer_internships=False,*,budge
     priority="CASE WHEN source IN ('tech-internships:summer','simplify:internships') THEN 0 ELSE 1 END," if prefer_internships else ''
     rows=store.db.execute(query+' ORDER BY '+priority+'score DESC,first_seen DESC',selected)
     enabled=set(scope);paused=set(paused_ats)
-    candidates=[];held=[];stable=[];excluded=0;waiting=0
+    candidates=[];near=[];held=[];stable=[];excluded=0;waiting=0
     for row in rows:
         platform=ats_for(row['url'])
         if enabled and platform not in enabled:
@@ -63,27 +68,36 @@ def _application_ids(store,query,selected,scope,prefer_internships=False,*,budge
         elif platform in paused:
             waiting+=1
         elif budget is not None and row['status']=='blocked':
-            reason=row['hold_reason'] if 'hold_reason' in row.keys() else None
-            (stable if reason in STABLE_HOLDS else held).append(row['id'])
+            keys=row.keys()
+            reason=row['hold_reason'] if 'hold_reason' in keys else None
+            category=row['hold_category'] if 'hold_category' in keys else None
+            (stable if reason in STABLE_HOLDS else near if category in NEAR_CATEGORIES else held).append(row['id'])
         else:
             candidates.append(row['id'])
-    if budget is None or len(candidates)+len(held)+len(stable)<=budget:
-        return candidates+held+stable,excluded,waiting,None
+    backlog=len(near)+len(held)+len(stable)
+    if budget is None or len(candidates)+backlog<=budget:
+        return candidates+near+held+stable,excluded,waiting,None
 
     # New opportunities get the majority of each pass. Durable cursors let
-    # unchanged holds age out of this window without losing their place.
-    new_limit=budget-min(len(held)+len(stable),budget//4)
+    # unchanged holds age out of this window without losing their place:
+    # stable exclusions get a quarter of the backlog slots, near-ready holds
+    # half of the rest, and slots one tier cannot use pass to the next.
+    new_limit=budget-min(backlog,budget//4)
     current=candidates[:new_limit]
     remaining=budget-len(current)
     latest=store.db.execute("SELECT detail FROM events WHERE kind='screening_backlog_cursor' AND subject='worker' ORDER BY seq DESC LIMIT 1").fetchone()
     saved=json.loads(latest[0]) if latest else {}
     stable_slots=min(len(stable),remaining//4)
-    volatile=_rotation(held,saved.get('job_id',''),remaining-stable_slots)
-    settled=_rotation(stable,saved.get('stable_job_id',''),remaining-len(volatile))
+    near_slots=min(len(near),(remaining-stable_slots)//2)
+    volatile=_rotation(held,saved.get('job_id',''),remaining-stable_slots-near_slots)
+    nearby=_rotation(near,saved.get('near_job_id',''),remaining-stable_slots-len(volatile))
+    settled=_rotation(stable,saved.get('stable_job_id',''),remaining-len(volatile)-len(nearby))
     cursor={'job_id':volatile[-1] if volatile else saved.get('job_id',''),
+            'near_job_id':nearby[-1] if nearby else saved.get('near_job_id',''),
             'stable_job_id':settled[-1] if settled else saved.get('stable_job_id','')}
-    deferred=len(candidates)+len(held)+len(stable)-len(current)-len(volatile)-len(settled)+waiting
-    return current+volatile+settled,excluded,deferred,cursor if volatile or settled else None
+    chosen=nearby+volatile+settled
+    deferred=len(candidates)+backlog-len(current)-len(chosen)+waiting
+    return current+chosen,excluded,deferred,cursor if chosen else None
 
 
 def _candidate_rows(store,ids):
@@ -206,7 +220,7 @@ def cycle(store,repo,discover=True,live=True,limit=None,browser_factory=Browser,
             discovered_count=store.db.execute('SELECT COUNT(*) FROM jobs').fetchone()[0]-jobs_before if discover else 0
             query=SCREENING_QUERY
             selected=tuple(job_ids or ())
-            if selected:query+=' AND id IN ('+','.join('?' for _ in selected)+')'
+            if selected:query+=' AND jobs.id IN ('+','.join('?' for _ in selected)+')'
             enter_phase('screening')
             budget=None if selected else max(192,min(640,24*max_attempts))
             from .discovery import workday_quiet_until
