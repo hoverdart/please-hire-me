@@ -147,7 +147,9 @@ class AshbyPostingAdapter(SingleStepAdapter):
         except (URLError,TimeoutError,ValueError):
             self.listing='unavailable';return None
         except Blocked as error:
-            if error.reason!='network_error':raise
+            # A slow board read past this read's own budget is unreadable, not
+            # a discovery failure. Pauses and run timeouts still propagate.
+            if error.reason not in {'network_error','discovery_deadline'}:raise
             self.listing='unavailable';return None
         if not isinstance(data,dict) or not isinstance(data.get('jobs'),list):
             self.listing='unavailable';return None
