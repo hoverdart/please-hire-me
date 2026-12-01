@@ -5,7 +5,9 @@ resolves an uncertain attempt, follows an email link or enters model context.
 """
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import datetime, timezone
+from functools import lru_cache
 from email.utils import getaddresses, parseaddr, parsedate_to_datetime
 from html.parser import HTMLParser
 import json
@@ -69,6 +71,12 @@ def _protocol(store):
 
 def _normalized(value):
     return ' '.join(re.findall(r'[^\W_]+', unicodedata.normalize('NFKC', value).casefold()))
+
+
+@lru_cache(maxsize=65536)
+def _label_terms(label):
+    """A company label's key and its padded token form; both are pure functions of the label."""
+    return company_key(label),' '+_normalized(label)+' '
 
 
 def _owner(store):
@@ -210,14 +218,21 @@ def ingest(store, message, *, company=None):
     aliases=store.settings()['company_aliases'];normalize=company_normalizer(aliases)
     candidates = {row[0] for row in store.db.execute('SELECT DISTINCT company FROM jobs')}
     if company:candidates.add(company)
-    names=set();bindings=list(store.db.execute('SELECT company_key,email_company_key,name FROM prior_application_company_names'))
+    # Each message is compared against every known employer. Index the
+    # aliases and bindings once and reuse cached label forms, so one message
+    # costs milliseconds rather than seconds on a large ledger.
+    alias_labels=defaultdict(set)
+    for key,value in aliases.items():alias_labels[normalize(key)].update((key,value))
+    bound=defaultdict(set)
+    for row in store.db.execute('SELECT company_key,name FROM prior_application_company_names'):
+        bound[row['company_key']].add(row['name'])
+    names=set();padded=' '+text+' '
     for name in candidates:
-        labels={name}
-        for key,value in aliases.items():
-            if normalize(key)==normalize(name):labels.update((key,value))
-        labels.update(row['name'] for row in bindings if row['company_key'] in {company_key(name),normalize(name)})
-        names.update(company_key(label) for label in labels if len(company_key(label))>=2
-                     and ' '+_normalized(label)+' ' in ' '+text+' ')
+        canonical=normalize(name)
+        labels={name,*alias_labels.get(canonical,()),*bound.get(_label_terms(name)[0],()),*bound.get(canonical,())}
+        for label in labels:
+            key,terms=_label_terms(label)
+            if len(key)>=2 and terms in padded:names.add(key)
     # Keep a name actually present in the email, rather than a mutable alias
     # target. Later alias edits can supplement this original identity.
     ck = max(names,key=lambda key:(len(key),key)) if names and len({min(_company_keys(store,name)) for name in names})==1 else ''
