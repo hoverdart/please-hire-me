@@ -50,6 +50,7 @@ class Posting:
     platform: str
     name: str
     outcome: str = 'confirmed'
+    receipt: str = RECEIPT
     questions: tuple[tuple[str, str], ...] = ()
     saved: dict = field(default_factory=dict)
     requests: list = field(default_factory=list)
@@ -316,7 +317,7 @@ class ClosedATS:
             route.fulfill(status=status, content_type='application/json', headers=headers, body=json.dumps(value))
         if request.method=='OPTIONS':route.fulfill(status=204,headers=headers,body='');return
         if posting.platform=='greenhouse' and parsed.path==urlsplit(posting.url).path+'/confirmation':
-            route.fulfill(status=200,content_type='text/html',body='<html><body>'+RECEIPT+'</body></html>');return
+            route.fulfill(status=200,content_type='text/html',body='<html><body>'+posting.receipt+'</body></html>');return
         if posting.platform=='greenhouse' and parsed.path=='/uncacheable_attributes/presigned_fields':
             answer({'url':'https://'+(GH_EU_UPLOAD_HOST if posting.region=='eu' else GH_UPLOAD_HOST)+'/', 'resume':{'key':'fixture/{timestamp}/{unique_id}/resume',
                 'fields':{'policy':'synthetic-upload-policy','x-amz-signature':'synthetic-signature'}}});return
@@ -912,6 +913,20 @@ def test_greenhouse_native_pipeline_retains_rollout_evidence_without_retry(store
     store.update_settings({'allowed_application_ats':['greenhouse'],'max_per_cycle':3,'target_per_cycle':3,'max_per_day':10,'target_per_day':10,
                            'max_attempts_per_cycle':8,'stop_on_uncertain_outcome':True})
     assert commission(store,'restricted')['proofs']=={'greenhouse':app['id']}
+
+
+@pytest.mark.parametrize('tracker,outcome',[(True,'confirmed'),(False,'unknown')])
+def test_greenhouse_custom_receipt_needs_the_hosted_tracker_beside_its_native_ack(store,monkeypatch,tracker,outcome):
+    from hireme.application_evidence import snapshot
+    custom='<p>Please note that we are collecting resumes and will respond in a few weeks.</p><a>Back to job post</a>'
+    posting=Posting('greenhouse','Synthetic custom receipt greenhouse',receipt=custom+(
+        '<h2>Track your application</h2><p>Sign in to keep tabs on your application, get status updates and more.</p>' if tracker else ''))
+    network=harness(store,monkeypatch,[posting]);result=network.run()
+    app=store.db.execute('SELECT id,state FROM applications').fetchone()
+    assert app['state']==outcome,result
+    assert store.db.execute("SELECT count(*) FROM events WHERE kind='native_submission_write'").fetchone()[0]==1
+    if tracker:assert snapshot(store,app['id'])['verification_method']=='native_ats_acknowledgement'
+    assert network.run()['attempts']==0 and not network.unexpected
 
 
 @pytest.mark.parametrize('platform', ['ashby', 'lever'])
