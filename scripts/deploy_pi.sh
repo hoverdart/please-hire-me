@@ -6,7 +6,7 @@
 # The Pi runs the checkout and systemd user units described in docs/pi.md.
 # This script refuses while a worker run is active, pauses so the timer cannot
 # start a run mid-update, fast-forwards the Pi checkout to this exact commit,
-# reinstalls, restarts the dashboard, recommissions the saved rollout stage,
+# reinstalls, migrates the ledger with the dashboard stopped, recommissions the saved rollout stage,
 # verifies the Pi's code fingerprint matches this checkout and restores the
 # previous paused/live state. Run the full test suite before deploying.
 set -euo pipefail
@@ -42,7 +42,12 @@ git fetch --quiet origin
 git merge --ff-only --quiet "$SHA"
 HIREME_PI=1 ./setup.sh --install-only >"$HOME/hireme-setup.log" 2>&1 || {
   echo "Install failed; left paused. See ~/hireme-setup.log" >&2; exit 1; }
-systemctl --user restart please-hire-me-dashboard.service
+# Open the ledger once with the dashboard stopped, so a schema migration (for
+# example a new index over a large jobs table) runs without lock contention.
+systemctl --user stop please-hire-me-dashboard.service
+hireme status >/dev/null || { systemctl --user start please-hire-me-dashboard.service
+  echo "The ledger did not open after the update; left paused." >&2; exit 1; }
+systemctl --user start please-hire-me-dashboard.service
 
 ACTUAL="$(.venv/bin/python -I -c 'from hireme.rollout import code_fingerprint;print(code_fingerprint())')"
 [ "$ACTUAL" = "$EXPECTED" ] || { echo "Installed code does not match this checkout; left paused." >&2; exit 1; }
