@@ -100,12 +100,16 @@ def test_real_native_greenhouse_pipeline_reobserves_receipt_after_navigation_con
         monkeypatch.setattr(GmailClient,'find_code',lambda self,*args:'AB12CD34')
     guard=Browser._guard;interrupted=[]
     def guard_during_confirmation(browser,*args,**kwargs):
+        # The submit route can run inside the real DOM read, so decide after
+        # it returns: the first read that overlaps the final grant is treated
+        # as destroyed by the confirmation navigation.
+        text=guard(browser,*args,**kwargs)
         grant=browser.native_submission
         if (browser.attempted and grant and grant.used and not interrupted
                 and (not verification or grant.verification_used)):
             interrupted.append(True)
             raise BrowserError(NAVIGATION)
-        return guard(browser,*args,**kwargs)
+        return text
     monkeypatch.setattr(Browser,'_guard',guard_during_confirmation)
     result=network.run()
     assert interrupted and result['attempts']==result['confirmed']==1,result
