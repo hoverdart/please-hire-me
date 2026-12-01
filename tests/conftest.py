@@ -84,3 +84,20 @@ def no_unmocked_model_processes(monkeypatch):
 def fast_form_pacing(monkeypatch):
     """Keep native key events while omitting operator delays in transport tests."""
     monkeypatch.setattr('hireme.form_interaction.randint', lambda minimum, maximum: 0)
+
+
+@pytest.fixture(autouse=True)
+def no_live_network(monkeypatch):
+    """Tests read synthetic fixtures, never live employer or list sites.
+
+    Name resolution is the common gate for urllib and client libraries;
+    the routed browser fixtures resolve inside Chromium and are unaffected.
+    """
+    import socket
+    real=socket.getaddrinfo
+    def resolve(host,*args,**kwargs):
+        name=host.decode() if isinstance(host,bytes) else str(host)
+        if name not in {'localhost','127.0.0.1','::1'} and not name.startswith('127.'):
+            raise socket.gaierror(socket.EAI_NONAME,'Live network is disabled in tests: '+name)
+        return real(host,*args,**kwargs)
+    monkeypatch.setattr(socket,'getaddrinfo',resolve)
