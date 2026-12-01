@@ -140,9 +140,12 @@ def _resolve_company_search(store,company):
     if not company or not company_key(company):return
     # Prefixes only choose public boards to inspect. They never establish a
     # company match; the returned official employer name supplies that binding.
-    rows=store.db.execute("""SELECT payload FROM jobs WHERE company_key LIKE ?
+    # A key is [a-z0-9]+, so this range is exactly its prefix matches and,
+    # unlike LIKE, it is served by the jobs_company index.
+    prefix=company_key(company)
+    rows=store.db.execute("""SELECT payload FROM jobs WHERE company_key>=? AND company_key<?
         AND host IN ('boards.greenhouse.io','job-boards.greenhouse.io','boards.eu.greenhouse.io','job-boards.eu.greenhouse.io')
-        GROUP BY company_key LIMIT 6""",(company_key(company)+'%',))
+        GROUP BY company_key LIMIT 6""",(prefix,prefix+'{'))
     for row in rows:
         try:resolve_company(store,json.loads(row['payload']))
         except Blocked as error:

@@ -180,6 +180,9 @@ CREATE INDEX IF NOT EXISTS jobs_dashboard_rank ON jobs(status,reason,score DESC,
 -- Covers the worker's screening window query. status/score/first_seen sit
 -- after the large payload column, so without it every run reads the table.
 CREATE INDEX IF NOT EXISTS jobs_screening ON jobs(status,score DESC,first_seen DESC,id,url,source);
+-- Company lookups in email-history scans run per company and per message;
+-- without it each one scans the whole jobs table (~25 s on the Pi).
+CREATE INDEX IF NOT EXISTS jobs_company ON jobs(company_key,host,company);
 CREATE INDEX IF NOT EXISTS questions_unresolved_job ON questions(resolved,job_id);
 CREATE INDEX IF NOT EXISTS events_kind_subject_seq ON events(kind,subject,seq DESC);
 CREATE INDEX IF NOT EXISTS events_kind_timestamp ON events(kind,timestamp);

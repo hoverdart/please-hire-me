@@ -1068,3 +1068,26 @@ def test_waiting_history_progress_does_not_spend_new_company_check_slot(store,op
     assert store.db.execute("SELECT 1 FROM events WHERE kind='prior_mail_maintenance' AND subject=?",(optiver['id'],)).fetchone()
     with pytest.raises(Blocked,match='prior_application_check_required'):prior.require_recent_check(store,optiver)
     assert not store.db.execute('SELECT 1 FROM applications').fetchone()
+
+
+def test_company_search_matches_exact_key_prefixes_from_an_index(store, monkeypatch):
+    from hireme import prior_applications
+    from hireme.util import digest
+    for company,host in (('Robinhood','job-boards.greenhouse.io'),('Robinhood Markets','boards.greenhouse.io'),
+                         ('Robin','job-boards.greenhouse.io'),('Robinhoodx Lever','jobs.lever.co'),
+                         ('Arobinhood','job-boards.greenhouse.io')):
+        url=f'https://{host}/{company.replace(" ","").lower()}/jobs/1'
+        store.upsert_job({'id':digest(url),'url':url,'host':host,'company':company,'title':'Software Engineer Intern',
+                          'location':'Remote','description':'','source':'test'})
+    seen=[]
+    monkeypatch.setattr(prior_applications,'resolve_company',lambda store,job:seen.append(job['company']))
+    prior_applications._resolve_company_search(store,'Robinhood')
+    # Prefix matches on Greenhouse only: not a shorter key, an infix or another ATS.
+    assert sorted(seen)==['Robinhood','Robinhood Markets']
+    sql="""SELECT payload FROM jobs WHERE company_key>=? AND company_key<?
+        AND host IN ('boards.greenhouse.io','job-boards.greenhouse.io','boards.eu.greenhouse.io','job-boards.eu.greenhouse.io')
+        GROUP BY company_key LIMIT 6"""
+    plans=' '.join(row[3] for row in store.db.execute('EXPLAIN QUERY PLAN '+sql,('robinhood','robinhood{')))
+    assert 'USING INDEX jobs_company' in plans, plans
+    plan=' '.join(row[3] for row in store.db.execute('EXPLAIN QUERY PLAN SELECT DISTINCT company FROM jobs'))
+    assert 'COVERING INDEX jobs_company' in plan, plan
