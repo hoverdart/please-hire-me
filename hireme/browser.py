@@ -227,6 +227,9 @@ INCOMPLETE_SUBMISSION=re.compile(
     r"\b(?:error|problem) (?:while )?(?:processing|submitting) (?:your |the )?application\b|"
     r"\b(?:please|to|must) (?:complete|submit|finish) (?:your |the )application\b",re.I)
 
+REJECTED=re.compile(r"we couldn.t submit your application[\s\S]*your application submission was flagged as possible spam",re.I)
+
+
 def submission_receipt(text,before=''):
     # Some Greenhouse employers replace the default receipt. Require both the
     # completed-application acknowledgement and the promised applicant review;
@@ -245,6 +248,14 @@ def submission_receipt(text,before=''):
         re.search(r"thanks again for applying[!.]",text,re.I) and
         re.search(r"our talent team will carefully review your qualifications and experience",text,re.I) and
         not re.search(r"thanks again for applying[!.]",before,re.I)))
+# Greenhouse's hosted confirmation route renders its applicant tracker below
+# an employer-authored message, which may not use any standard receipt phrase.
+GREENHOUSE_TRACKER=re.compile(r"(?:^|\n)[ \t]*track your application[ \t]*\n\s*sign in to keep tabs on your application\b",re.I)
+
+def greenhouse_tracker_receipt(text,before=''):
+    """The tracker counts only beside an acknowledged native submit on its exact confirmation URL."""
+    if INCOMPLETE_SUBMISSION.search(text) or REJECTED.search(text):return False
+    return bool(GREENHOUSE_TRACKER.search(text)) and not GREENHOUSE_TRACKER.search(before)
 # Model outcomes that may succeed on a later attempt, unlike missing applicant information.
 PROVIDER_FAILURES=('provider_timeout','provider_error','provider_invalid_output','writing_unsupported','provider_unavailable','provider_cli_incompatible')
 
@@ -280,7 +291,6 @@ def _prefilled(field):
     return bool(field['value']) and not (field['type']=='checkbox' and field['value']=='No')
 
 
-REJECTED=re.compile(r"we couldn.t submit your application[\s\S]*your application submission was flagged as possible spam",re.I)
 LOGIN=re.compile(r"sign in to (?:apply|continue)|log in to (?:apply|continue)|create (?:an |your )account|verify your (?:email|identity)|enter (?:the |your )?(?:verification|one.time|security) code",re.I)
 
 
@@ -670,6 +680,12 @@ class Browser:
             # ambiguous overlapping duplicates rather than misattribute them.
             self.submission_requests[key]=self.aid if key not in self.submission_requests else None
 
+    def _rendered_receipt(self,text):
+        if submission_receipt(text,self.receipt_baseline):return True
+        from .greenhouse_submission import GreenhouseSubmission
+        return (isinstance(self.native_submission,GreenhouseSubmission) and self.native_submission.receipt_matches(self.page.url)
+                and greenhouse_tracker_receipt(text,self.receipt_baseline))
+
     def _native_submission_acknowledged(self):
         if self.current_host=='jobs.ashbyhq.com':return bool(self.ashby_submission and self.ashby_submission.acknowledged)
         if self.native_submission:return self.native_submission.receipt_matches(self.page.url)
@@ -861,7 +877,7 @@ class Browser:
                         # submit response. Observe the existing request only;
                         # never offer or authorize a second submission.
                         text=self.page.locator('body').inner_text(timeout=5000)
-                        received=(self._native_submission_acknowledged() and submission_receipt(text,self.receipt_baseline)
+                        received=(self._native_submission_acknowledged() and self._rendered_receipt(text)
                                   and not self.page.locator('input[type=email]').count())
                         if received or final_grant.failed or self.current_host not in form_interaction.HOSTS or not self.human_verification_seconds:
                             if phase!='checking_receipt':
@@ -907,7 +923,7 @@ class Browser:
                     deadline=time.monotonic()+45
                     announce('checking_receipt',45);phase='checking_receipt'
                 if (REJECTED.search(text)
-                        or submission_receipt(text,self.receipt_baseline) and not self.page.locator('input[type=email]').count()
+                        or self._rendered_receipt(text) and not self.page.locator('input[type=email]').count()
                            and self._native_submission_acknowledged()
                         or self.ashby_submission and self.ashby_submission.failed
                         or self.native_submission and self.native_submission.response_seen and self.native_submission.failed
@@ -1041,7 +1057,7 @@ class Browser:
         screenshot_kwargs={'mask':[owner if owner.count()==1 else control.locator('xpath=..')]} if control.count() else {}
         screenshot_name=self._outcome_screenshot(screenshot,**screenshot_kwargs)
         text=re.sub(r'\s*'.join(re.escape(c) for c in code),'[verification code redacted]',text)
-        confirmed=(submission_receipt(text,self.receipt_baseline) and not self.page.locator('input[type=email]').count()
+        confirmed=(self._rendered_receipt(text) and not self.page.locator('input[type=email]').count()
                    and self._native_submission_acknowledged())
         outcome='confirmed' if confirmed else 'awaiting_verification' if self._email_verification(text) else 'unknown'
         if outcome=='confirmed':self._record_native_receipt(job,text)
@@ -1855,7 +1871,7 @@ class Browser:
                 stage='outcome_evidence'
                 screenshot=self.store.root/'screenshots'/(self.aid+'-after.jpg')
                 screenshot_name=self._outcome_screenshot(screenshot)
-                confirmed=(submission_receipt(text,self.receipt_baseline) and not self.page.locator('input[type=email]').count()
+                confirmed=(self._rendered_receipt(text) and not self.page.locator('input[type=email]').count()
                            and self._native_submission_acknowledged())
                 outcome='not_submitted' if REJECTED.search(text) else 'confirmed' if confirmed else 'awaiting_verification' if self._email_verification(text) else 'unknown'
                 if outcome=='confirmed':self._record_native_receipt(job,text)

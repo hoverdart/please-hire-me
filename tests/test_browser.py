@@ -3,7 +3,7 @@ import threading
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 import pytest
-from hireme.browser import Browser,submission_receipt
+from hireme.browser import Browser,greenhouse_tracker_receipt,submission_receipt
 from hireme.util import Blocked,digest
 
 @pytest.fixture
@@ -114,6 +114,19 @@ def test_receipt_already_present_before_submission_is_not_new_evidence():
     before='Apply below.\nThank you for applying to Acme!'
     assert not submission_receipt('THANK YOU FOR APPLYING to Acme!',before)
     assert submission_receipt('Your application has been received.',before)
+
+
+TRACKER='Track your application\n\nSign in to keep tabs on your application, get status updates and more.\n\nInitial screen'
+
+
+def test_greenhouse_tracker_is_a_receipt_only_when_new_and_not_contradicted():
+    custom='Please note that we are collecting resumes and will respond in a few weeks.\nBack to job post\n\n'
+    assert not submission_receipt(custom+TRACKER)
+    assert greenhouse_tracker_receipt(custom+TRACKER,'Apply for this job\nFirst Name')
+    assert not greenhouse_tracker_receipt(custom,'Apply for this job')
+    assert not greenhouse_tracker_receipt(custom+TRACKER,'Apply\n'+TRACKER)
+    assert not greenhouse_tracker_receipt('Your application was not submitted.\n'+TRACKER)
+    assert not greenhouse_tracker_receipt('Sign in to track your application status: Track your application. Sign in to keep tabs on your application')
 
 
 @pytest.mark.parametrize('receipt,preexisting',[
