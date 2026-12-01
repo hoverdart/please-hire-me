@@ -33,6 +33,9 @@ def _recorded_outcome(store, job_id, fallback):
 # scope. They rotate through their own smaller share of the backlog window so
 # that holds a settings, facts or policy change can release are seen sooner.
 STABLE_HOLDS=frozenset({'seniority_mismatch','fulltime_out_of_scope'})
+# Served from the jobs_screening covering index; keep its columns in step.
+SCREENING_QUERY=("SELECT id,url,status,(SELECT reason FROM job_holds WHERE job_id=jobs.id) AS hold_reason FROM jobs "
+                 "WHERE status IN ('discovered','blocked','prepared') AND id NOT IN (SELECT job_id FROM job_decisions)")
 
 
 def _rotation(ids,cursor,count):
@@ -201,8 +204,7 @@ def cycle(store,repo,discover=True,live=True,limit=None,browser_factory=Browser,
                     finally:store.run_deadline=cycle_deadline
                 finish_phase('discovery')
             discovered_count=store.db.execute('SELECT COUNT(*) FROM jobs').fetchone()[0]-jobs_before if discover else 0
-            query=("SELECT id,url,status,(SELECT reason FROM job_holds WHERE job_id=jobs.id) AS hold_reason FROM jobs "
-                   "WHERE status IN ('discovered','blocked','prepared') AND id NOT IN (SELECT job_id FROM job_decisions)")
+            query=SCREENING_QUERY
             selected=tuple(job_ids or ())
             if selected:query+=' AND id IN ('+','.join('?' for _ in selected)+')'
             enter_phase('screening')

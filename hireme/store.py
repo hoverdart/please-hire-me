@@ -177,6 +177,9 @@ CREATE INDEX IF NOT EXISTS draft_operations_state_operation ON draft_operations(
 CREATE INDEX IF NOT EXISTS jobs_recent ON jobs(first_seen DESC,id);
 CREATE INDEX IF NOT EXISTS jobs_fit ON jobs(score DESC,first_seen DESC,id);
 CREATE INDEX IF NOT EXISTS jobs_dashboard_rank ON jobs(status,reason,score DESC,first_seen DESC,id);
+-- Covers the worker's screening window query. status/score/first_seen sit
+-- after the large payload column, so without it every run reads the table.
+CREATE INDEX IF NOT EXISTS jobs_screening ON jobs(status,score DESC,first_seen DESC,id,url,source);
 CREATE INDEX IF NOT EXISTS questions_unresolved_job ON questions(resolved,job_id);
 CREATE INDEX IF NOT EXISTS events_kind_subject_seq ON events(kind,subject,seq DESC);
 CREATE INDEX IF NOT EXISTS events_kind_timestamp ON events(kind,timestamp);

@@ -47,6 +47,14 @@ def test_backlog_window_reaches_changeable_holds_before_stable_exclusions(store,
     assert again[5]>ids[-1] and cursor['stable_job_id']==again[-1]
 
 
+def test_screening_window_query_reads_only_the_covering_index(store):
+    from hireme.worker import SCREENING_QUERY
+    for priority in ("CASE WHEN source IN ('tech-internships:summer','simplify:internships') THEN 0 ELSE 1 END,",''):
+        plan=' '.join(row[3] for row in store.db.execute(
+            'EXPLAIN QUERY PLAN '+SCREENING_QUERY+' ORDER BY '+priority+'score DESC,first_seen DESC'))
+        assert 'COVERING INDEX jobs_screening' in plan, plan
+
+
 def test_paused_workday_postings_cannot_fill_the_screening_window(store, job):
     from hireme.worker import _application_ids
 
