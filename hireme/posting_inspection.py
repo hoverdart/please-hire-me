@@ -71,7 +71,7 @@ def inspect(store,job):
                         parsed=urlsplit(route.request.url)
                         if asset_read(job['host'],route.request):
                             return route.continue_() if public_host(parsed.hostname) else route.abort()
-                    reader._route(route)
+                    reader._route_safely(route)
                 reader.context.route('**/*',readonly)
                 loaded=reader.page.goto(navigation,wait_until='domcontentloaded',timeout=45000)
                 if workday and loaded is not None and (loaded.status==429 or (loaded.headers or {}).get('cf-mitigated')=='challenge'):
