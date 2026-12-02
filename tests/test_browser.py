@@ -1849,3 +1849,37 @@ def test_unknown_native_receipt_records_only_the_failed_conditions(store,url,sam
     assert detail=={'rendered_receipt':True,'email_inputs':1,'acknowledged':True,'confirmation_url':not query and same_path,
                     'same_origin':True,'same_path':same_path,'query':query,'fragment':False}
     assert 'private' not in row[0]
+
+
+@pytest.mark.parametrize('attempted',[False,True])
+def test_a_raising_route_decision_denies_the_request_instead_of_leaving_it_pending(store,attempted):
+    from types import SimpleNamespace
+    calls=[]
+    class Failing(Browser):
+        def _route(self,route):raise RuntimeError('database is locked')
+    browser=Failing.__new__(Failing);browser.store=store;browser.aid='attempt';browser.attempted=attempted
+    browser.ashby_submission=None;browser.native_submission=SimpleNamespace(used=False)
+    browser.denied_write=False;browser.denied_request=None;browser.post_submit_denial_recorded=False
+    route=SimpleNamespace(request=SimpleNamespace(url='https://jobs.ashbyhq.com/api/non-user-graphql?token=private',method='POST'),
+                          abort=lambda:calls.append('abort'))
+    browser._route_safely(route)
+    assert calls==['abort']
+    detail=json.loads(store.db.execute("SELECT detail FROM events WHERE kind='route_handler_error'").fetchone()[0])
+    assert detail=={'type':'RuntimeError','attempted':attempted,'host':'jobs.ashbyhq.com','method':'POST'}
+    blocked=store.db.execute("SELECT detail FROM events WHERE kind='post_submit_write_blocked'").fetchone()
+    assert bool(blocked)==attempted and browser.denied_write==attempted
+    if blocked:assert json.loads(blocked[0])['reason']=='route_error'
+
+
+def test_an_already_handled_route_keeps_its_original_decision(store):
+    from types import SimpleNamespace
+    calls=[]
+    class LateFailure(Browser):
+        def _route(self,route):
+            route.continue_();raise RuntimeError('event write failed')
+    def abort():raise RuntimeError('Route is already handled!')
+    browser=LateFailure.__new__(LateFailure);browser.store=store;browser.aid=None;browser.attempted=False
+    route=SimpleNamespace(request=SimpleNamespace(url='https://jobs.ashbyhq.com/posting',method='GET'),
+                          continue_=lambda:calls.append('continue'),abort=abort)
+    browser._route_safely(route)
+    assert calls==['continue']

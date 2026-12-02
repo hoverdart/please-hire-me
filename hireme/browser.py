@@ -329,7 +329,7 @@ class Browser:
         except Exception:
             self.playwright.stop(); raise Blocked("browser_unavailable","Install Chrome or choose Chromium in settings; close the dedicated sign-in window")
         self.context.set_default_timeout(15000)
-        self.context.route("**/*",self._route)
+        self.context.route("**/*",self._route_safely)
         if not getattr(self,'profile_directory',None):
             from .workday_sessions import restore
             restore(self.store,self.context)
@@ -347,6 +347,31 @@ class Browser:
         if self.context:
             with contextlib.suppress(Exception):self.context.close()
         if self.playwright:self.playwright.stop()
+
+    def _route_safely(self,route):
+        """Deny a request whose routing decision raised.
+
+        Playwright leaves a request pending when its sync route handler raises,
+        so the page waits indefinitely (a Submit button keeps spinning). A
+        failed decision is a denial: abort it and record the error type.
+        """
+        try:return self._route(route)
+        except Exception as error:
+            attempted=bool(getattr(self,'attempted',False))
+            detail={'type':type(error).__name__,'attempted':attempted}
+            if isinstance(getattr(error,'reason',None),str):detail['reason']=error.reason[:80]
+            with contextlib.suppress(Exception):
+                parsed=urlsplit(route.request.url)
+                detail.update(host=str(parsed.hostname)[:253],method=str(route.request.method)[:10])
+            with contextlib.suppress(Exception):
+                self.store.event('route_handler_error',getattr(self,'aid',None),detail)
+            if attempted and detail.get('method') not in (None,'GET','HEAD','OPTIONS'):
+                self.denied_write=True
+                self.denied_request={'host':detail.get('host'),'method':detail.get('method'),'reason':'route_error'}
+                with contextlib.suppress(Exception):self._record_post_submit_denial()
+            # A route already handled before the error rejects a second
+            # decision; that original decision stands.
+            with contextlib.suppress(Exception):route.abort()
 
     def _route(self,route):
         if not self.attempted:
