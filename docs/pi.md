@@ -114,6 +114,12 @@ systemctl --user status please-hire-me-worker.timer
 journalctl --user -u please-hire-me-worker.service -n 50
 ```
 
+Raspberry Pi OS keeps the journal in memory (`Storage=volatile`), so there are no per-user journal files and the `--user` query reports none. Read the worker's lines from the system journal instead. The default account is in the `adm` group, which can read it. These lines are cleared at reboot.
+
+```bash
+journalctl _SYSTEMD_USER_UNIT=please-hire-me-worker.service -n 50
+```
+
 Existing installations may use cron for applications and systemd only for the dashboard. Check `hireme schedule status` before changing scheduling; a missing worker timer does not establish that scheduling is absent. Use one scheduler for the applicant.
 
 A scheduled run that stops because submissions are paused exits successfully and records a paused batch. A paused batch with no application attempts keeps a local summary without sending an email; a pause after attempts still reports their outcomes. Setup errors and other blocked runs still return a failure status.

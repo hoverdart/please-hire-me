@@ -1113,3 +1113,16 @@ def test_pause_during_custom_public_identity_read_prevents_any_submission_intent
     monkeypatch.setattr('hireme.net.Network.json',paused)
     with pytest.raises(Blocked):GreenhouseSubmission(browser,job,package,aid)
     assert not store.db.execute("SELECT 1 FROM events WHERE kind='submit_intent'").fetchone()
+
+
+@pytest.mark.parametrize('body,code',[({'code':'captcha-failed'},'captcha-failed'),
+                                      ({'code':'Not a code: test@candidate.invalid'},None),
+                                      ({'message':'Synthetic failure'},None)])
+def test_refused_reply_keeps_only_greenhouse_short_error_code(store,body,code):
+    browser,job,package,aid,_,data=setup_native(store)
+    guard=GreenhouseSubmission(browser,job,package,aid)
+    req,key=request(data);store.begin_submit(aid);assert guard.grant(req,key)
+    guard.observe(SimpleNamespace(status=428,json=lambda:body),key)
+    detail=json.loads(store.db.execute("SELECT detail FROM events WHERE kind='native_submission_response'").fetchone()[0])
+    assert detail['acknowledged'] is False and detail['verification_available'] is False
+    assert detail.get('rejection_code')==code

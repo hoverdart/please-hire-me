@@ -860,9 +860,15 @@ class GreenhouseSubmission:
         evidence['acknowledgement_sha256'] = digest(evidence)
         self.acknowledged = 200 <= response.status < 300
         self.failed = not self.acknowledged
+        rejection = None
         if not self.acknowledged and not self.verification_used:
             try:
                 result = response.json()
+                # Greenhouse's short error code (for example captcha-failed)
+                # explains a refused request without copying its message.
+                code = result.get('code')
+                if isinstance(code, str) and re.fullmatch(r'[a-z0-9_-]{1,40}', code):
+                    rejection = code
                 recipient = result.get('security_code_recipient')
                 owner = self.store.facts().get('email', {}).get('value')
                 self.verification_available = (result.get('code') == 'captcha-failed'
@@ -871,7 +877,8 @@ class GreenhouseSubmission:
             except (ValueError, TypeError, AttributeError):
                 pass
         self.store.event('native_submission_response', self.aid, {'platform': 'greenhouse', 'acknowledged': self.acknowledged,
-            'verification_available': self.verification_available, **evidence})
+            'verification_available': self.verification_available, **evidence,
+            **({'rejection_code': rejection} if rejection else {})})
 
     def receipt_matches(self, page_url):
         return self.used and self.acknowledged and page_url == self.confirmation_url

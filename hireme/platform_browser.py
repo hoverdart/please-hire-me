@@ -672,6 +672,9 @@ class ConnectedBrowser:
         except Blocked as error:
             from .browser_dispatch import can_fallback
             if not can_fallback(self.store,job,self.legacy,error):raise
+            # Keep the native lane's fixed reason; the adaptive lane can fail
+            # differently and would otherwise hide why the switch happened.
+            self.store.event('native_fallback',job['id'],{'reason':error.reason})
             self.legacy.__exit__();self.legacy=None
             from .browser_agent import AdaptiveBrowser
             with AdaptiveBrowser(self.store) as browser:return browser.apply(job,live=live)

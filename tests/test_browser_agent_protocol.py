@@ -266,6 +266,8 @@ def test_connected_dispatch_closes_native_context_before_safe_ui_fallback(store,
     monkeypatch.setattr('hireme.browser_agent.AdaptiveBrowser',Adaptive)
     with ConnectedBrowser(store) as browser:assert browser.apply(job,live=False)=='prepared'
     assert calls==['native-open','native-close','ui-open','ui-close']
+    reasons=[json.loads(row[0]) for row in store.db.execute("SELECT detail FROM events WHERE kind='native_fallback' AND subject=?",(job['id'],))]
+    assert reasons==[{'reason':'unsupported_widget'}]
 
 
 @pytest.mark.parametrize('connection,receipt',[
