@@ -1016,7 +1016,7 @@ def choice_draft(store,job,package,kind):
     return d,proof,official,values[:2] if multiple else values[0]
 
 
-@pytest.mark.parametrize('kind',['radio','checkbox-group'])
+@pytest.mark.parametrize('kind',['radio','checkbox-group','combobox'])
 def test_official_choices_encode_controls_without_native_value_attributes(store,job,package,kind):
     d,proof,official,value=choice_draft(store,job,package,kind)
     no_value=SimpleNamespace(_control=lambda *args:SimpleNamespace(get_attribute=lambda name:None))
@@ -1029,7 +1029,7 @@ def test_official_choices_encode_controls_without_native_value_attributes(store,
     assert not store.db.execute("SELECT 1 FROM events WHERE kind='submit_intent'").fetchone()
 
 
-@pytest.mark.parametrize('kind',['radio','checkbox-group'])
+@pytest.mark.parametrize('kind',['radio','checkbox-group','combobox'])
 def test_trimmed_visible_choice_labels_retain_original_wire_values(store,job,package,kind):
     d,proof,official,value=choice_draft(store,job,package,kind)
     for row in d.forms[RENDER]['entries']['fixture-choice']['selectableValues']:
@@ -1046,7 +1046,7 @@ def test_trimmed_visible_choice_labels_retain_original_wire_values(store,job,pac
     assert not store.db.execute("SELECT 1 FROM events WHERE kind='submit_intent'").fetchone()
 
 
-@pytest.mark.parametrize('kind',['radio','checkbox-group'])
+@pytest.mark.parametrize('kind',['radio','checkbox-group','combobox'])
 @pytest.mark.parametrize('change',['missing','malformed','label','duplicate_label','trimmed_duplicate_label','blank_label','duplicate_value','archived','archive_status','nonstring_value'])
 def test_unverified_official_choice_metadata_never_grants_a_write(store,job,package,kind,change):
     d,proof,_,value=choice_draft(store,job,package,kind)
@@ -1494,3 +1494,14 @@ for(const [command,payload] of Object.entries({lookup,save})){
         assert len(writes)==(mode!='unverified_id')
         assert d.complete is (mode=='saved')
         assert d.failed is (mode=='wrong_ack')
+
+
+def test_autocomplete_choice_never_grants_its_visible_label(store,job,package):
+    # Shield renders a nine-option ValueSelect as an autocomplete. Its client
+    # saves the official choice value; the label alone is not that save.
+    d,proof,official,value=choice_draft(store,job,package,'combobox')
+    d.enable(None,proof['answers'],proof)
+    label=proof['answers'][0]['value']
+    r,data=request(label,path='fixture-choice');assert not d.allow(r,data,'label')
+    r,data=request('masters-id' if value=='bachelors-id' else 'bachelors-id',path='fixture-choice');assert not d.allow(r,data,'other')
+    r,data=request(value,path='fixture-choice');assert d.allow(r,data,'choice')
