@@ -897,7 +897,13 @@ class Browser:
             state=submit.evaluate('''e=>({connected:e.isConnected,disabled:!!e.disabled,
                 busy:e.getAttribute('aria-busy'),label:(e.innerText||e.value||'').trim().slice(0,40)})''',timeout=3000)
             if isinstance(state,dict):
-                self.store.event('final_control_state',self.aid,{key:state.get(key) for key in ('connected','disabled','busy','label')})
+                detail={key:state.get(key) for key in ('connected','disabled','busy','label')}
+                # Ashby's client awaits reCAPTCHA readiness before its final
+                # request. Its own stub has no render(); the vendor script does.
+                with contextlib.suppress(Exception):
+                    detail['recaptcha']=self.page.evaluate('''()=>{const r=window.grecaptcha&&window.grecaptcha.enterprise;
+                        return !r?'absent':typeof r.render==='function'?'loaded':'stub'}''',isolated_context=False)
+                self.store.event('final_control_state',self.aid,detail)
         with contextlib.suppress(Exception):
             submit.scroll_into_view_if_needed(timeout=3000)
             self.page.screenshot(path=str(self.store.root/'screenshots'/(self.aid+'-control.jpg')),type='jpeg',timeout=5000)
