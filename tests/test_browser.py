@@ -1883,3 +1883,28 @@ def test_an_already_handled_route_keeps_its_original_decision(store):
                           continue_=lambda:calls.append('continue'),abort=abort)
     browser._route_safely(route)
     assert calls==['continue']
+
+
+def test_post_submit_network_names_failed_and_pending_hosts_without_paths(store):
+    from types import SimpleNamespace
+    browser=Browser.__new__(Browser);browser.store=store;browser.aid='attempt';browser.attempted=False
+    def request(url,method='POST',kind='xhr',failure=None):
+        return SimpleNamespace(url=url,method=method,resource_type=kind,failure=failure)
+    early=request('https://jobs.ashbyhq.com/api/non-user-graphql')
+    browser._post_submit_network('request',early)
+    browser.attempted=True
+    token=request('https://www.google.com/recaptcha/enterprise/reload?k=private')
+    done=request('https://jobs.ashbyhq.com/api/non-user-graphql?op=private',kind='fetch')
+    failed=request('https://fingerprint.invalid/collect/private',failure='net::ERR_CONNECTION_RESET at private')
+    for item in (token,done,failed):browser._post_submit_network('request',item)
+    browser._post_submit_network('finished',done)
+    browser._post_submit_network('failed',failed)
+    browser._post_submit_page_error(SimpleNamespace(name='TypeError',message='Cannot read test@candidate.invalid at https://x.invalid/a 42'))
+    browser._record_post_submit_network()
+    rows={row[0]:json.loads(row[1]) for row in store.db.execute(
+        "SELECT kind,detail FROM events WHERE kind LIKE 'post_submit_%'")}
+    assert rows['post_submit_request_failed']=={'host':'fingerprint.invalid','method':'POST','type':'xhr','failure':'net::ERR_CONNECTION_RESET'}
+    assert rows['post_submit_network']=={'hosts':{'www.google.com':1,'jobs.ashbyhq.com':1,'fingerprint.invalid':1},
+        'pending':[{'host':'www.google.com','method':'POST','type':'xhr','count':1}]}
+    assert rows['post_submit_page_error']=={'name':'TypeError','message':'Cannot read # at # #'}
+    assert 'private' not in json.dumps(rows) and 'candidate' not in json.dumps(rows)
