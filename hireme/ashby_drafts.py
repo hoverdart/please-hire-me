@@ -9,7 +9,7 @@ from urllib.parse import urlsplit,parse_qsl
 from .util import ASHBY_TENANT, ASHBY_TENANT_NAME, Blocked, ashby_tenant_name, digest, textarea_value
 
 # Reevaluate only Ashby draft mapping holds when this reviewed protocol changes.
-VERSION = 7
+VERSION = 8
 
 # Reviewed public ApiSetFormValue operation, including its read-only fragments.
 # A vendor query change needs review instead of granting another mutation.
@@ -379,7 +379,9 @@ class AshbyDraft:
                 if len(choices)!=1:raise Blocked('ashby_draft_unsupported','Ashby location choice is unverified or ambiguous')
                 value={'text':value,'providerLocationId':next(iter(choices))}
             elif kind in {'yesno','checkbox'} and value in {'Yes','No'}:value=value=='Yes'
-            elif kind=='radio' and metadata.get('type')=='ValueSelect':
+            elif kind in {'radio','combobox'} and metadata.get('type')=='ValueSelect':
+                # A long choice list renders as an autocomplete combobox, which
+                # saves the same official choice value as the radio rendering.
                 value=official_choices(metadata,field,[value])[0]
             elif kind=='checkbox-group' and metadata.get('type')=='MultiValueSelect':
                 value=official_choices(metadata,field,selections(value,field['options']))
