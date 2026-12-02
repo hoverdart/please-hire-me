@@ -130,7 +130,9 @@ class AshbyPostingAdapter(SingleStepAdapter):
     # 'listed', 'absent' (the official board loaded without this posting) or
     # 'unavailable' (the board could not be read). Set by public_posting.
     listing=None
-    listing_version=2
+    # 3: boards whose hosted page name contains spaces ("Skyband%20Systems")
+    # are read instead of leaving their postings unverified.
+    listing_version=3
 
     def public_posting(self,job,*,checkpoint=None,deadline=None):
         from .compensation import ashby_base_pay

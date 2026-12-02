@@ -37,24 +37,25 @@ def request(value='test@candidate.invalid',**changes):
     return SimpleNamespace(method='POST',url='https://jobs.ashbyhq.com/api/non-user-graphql',post_data=json.dumps(data)),data
 
 
-def draft(store,job,package,definition=DEFINITION):
-    ashby={**job,'url':f'https://jobs.ashbyhq.com/acme/{REQ}','host':'jobs.ashbyhq.com'}
+def draft(store,job,package,definition=DEFINITION,tenant='acme',name='acme'):
+    # tenant is the URL path segment; name is what Ashby's client sends.
+    ashby={**job,'url':f'https://jobs.ashbyhq.com/{tenant}/{REQ}','host':'jobs.ashbyhq.com'}
     ashby['id']=digest(ashby['url']);store.upsert_job(ashby)
     proof={**package,'job_id':ashby['id'],'url':ashby['url'],'steps':[]}
     proof['answers'][0]['field'].update(ashby_path='_systemfield_email',ashby_entry_id=RENDER+'__systemfield_email')
     d=AshbyDraft(store,ashby)
     read=SimpleNamespace(method='POST',url='https://jobs.ashbyhq.com/api/non-user-graphql',
         post_data=json.dumps({'operationName':'ApiJobPosting','query':'query ApiJobPosting { jobPosting { id } }',
-                            'variables':{'organizationHostedJobsPageName':'acme','jobPostingId':REQ}}))
+                            'variables':{'organizationHostedJobsPageName':name,'jobPostingId':REQ}}))
     official=form();official['sourceFormDefinitionId']=definition
     response=SimpleNamespace(status=200,json=lambda:{'data':{'jobPosting':{'id':REQ,'applicationForm':official}}})
     d.observe_posting(read,response);d.enable(None,proof['answers'],proof)
     return d,ashby
 
 
-def submission_fixture(store,job,package,surveys=False):
+def submission_fixture(store,job,package,surveys=False,tenant='acme',name='acme'):
     from hireme.ashby_submission import AshbySubmission
-    d,_=draft(store,job,package)
+    d,_=draft(store,job,package,tenant=tenant,name=name)
     action='44444444-4444-4444-8444-444444444444'
     official=form({'_systemfield_email':store.facts()['email']['value']})
     official['formControls']=[{'identifier':action,'title':'Submit','__typename':'FormControl'}]
@@ -62,12 +63,12 @@ def submission_fixture(store,job,package,surveys=False):
             'formControls':[{'identifier':action,'title':'Submit','__typename':'FormControl'}],'sections':[]}
     read=SimpleNamespace(method='POST',url='https://jobs.ashbyhq.com/api/non-user-graphql',
         post_data=json.dumps({'operationName':'ApiJobPosting','query':'query ApiJobPosting { jobPosting { id } }',
-                            'variables':{'organizationHostedJobsPageName':'acme','jobPostingId':REQ}}))
+                            'variables':{'organizationHostedJobsPageName':name,'jobPostingId':REQ}}))
     posting={'id':REQ,'applicationForm':official,'surveyForms':[survey] if surveys else []}
     d.observe_posting(read,SimpleNamespace(status=200,json=lambda:{'data':{'jobPosting':posting}}))
     d.enable(None,d.package['answers'],d.package)
     aid=store.prepare(d.job,d.package);grant=AshbySubmission(d,aid)
-    variables={'organizationHostedJobsPageName':'acme','jobPostingId':REQ,'recaptchaToken':'synthetic-human-token',
+    variables={'organizationHostedJobsPageName':name,'jobPostingId':REQ,'recaptchaToken':'synthetic-human-token',
                'sourceAttributionCode':None,'viewedAutomatedProcessingLegalNoticeRuleId':None,'deviceFingerprint':None}
     if surveys:
         operation='ApiSubmitMultipleFormsAction';filename='ashby-submit-multiple-forms.graphql'

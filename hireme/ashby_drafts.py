@@ -6,7 +6,7 @@ import json
 import re
 from urllib.parse import urlsplit,parse_qsl
 
-from .util import ASHBY_TENANT, Blocked, digest, textarea_value
+from .util import ASHBY_TENANT, ASHBY_TENANT_NAME, Blocked, ashby_tenant_name, digest, textarea_value
 
 # Reevaluate only Ashby draft mapping holds when this reviewed protocol changes.
 VERSION = 7
@@ -111,7 +111,7 @@ class AshbyDraft:
         self.store=store
         parsed=urlsplit(job['url'])
         match=re.fullmatch(r'/('+ASHBY_TENANT+r')/([0-9a-f-]{36})(?:/application)?/?',parsed.path,re.I)
-        self.identity=(match[1].casefold(),match[2].lower()) if match and parsed.hostname=='jobs.ashbyhq.com' else None
+        self.identity=(ashby_tenant_name(match[1]),match[2].lower()) if match and parsed.hostname=='jobs.ashbyhq.com' else None
         self.job=job;self.forms={};self.grants={};self.pending={};self.saved=set();self.failed=False
         self.package=None;self.remaining=0
         self.postings={};self.submission_contexts={};self.locations={};self.schools={};self.navigation_url=job['url']
@@ -132,7 +132,7 @@ class AshbyDraft:
                 or parsed.port not in (None,443) or parsed.username or parsed.password
                 or match[2].lower()!=self.identity[1]):
             raise Blocked('unexpected_redirect','The Ashby posting destination changed')
-        tenant=match[1].casefold()
+        tenant=ashby_tenant_name(match[1])
         if tenant!=self.identity[0]:
             if parsed.query or parsed.fragment or tenant not in self.postings or self.package:
                 raise Blocked('unexpected_redirect','The renamed Ashby posting is unverified')
@@ -189,7 +189,7 @@ class AshbyDraft:
                     or not re.match(r'^\s*query\s+ApiJobPosting\b',data['query'])
                     or str(variables.get('jobPostingId','')).lower()!=self.identity[1]):return
             tenant=variables.get('organizationHostedJobsPageName')
-            if not isinstance(tenant,str) or not re.fullmatch(ASHBY_TENANT,tenant):return
+            if not isinstance(tenant,str) or not re.fullmatch(ASHBY_TENANT_NAME,tenant):return
             result=response.json()
             posting=result.get('data',{}).get('jobPosting',{})
             if result.get('errors') or str(posting.get('id','')).lower()!=self.identity[1]:return
