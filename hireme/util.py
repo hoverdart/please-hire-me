@@ -13,7 +13,16 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-ASHBY_TENANT = r'[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*'
+# An Ashby board name as a URL path segment. Organizations whose hosted page
+# name contains spaces appear percent-encoded there ("Skyband%20Systems"),
+# while Ashby's own client sends the decoded name in its GraphQL variables.
+ASHBY_TENANT = r'[A-Za-z0-9_-]+(?:(?:\.|%20)[A-Za-z0-9_-]+)*'
+ASHBY_TENANT_NAME = r'[A-Za-z0-9_-]+(?:[. ][A-Za-z0-9_-]+)*'
+
+
+def ashby_tenant_name(segment: str) -> str:
+    """The case-insensitive board name Ashby's client sends for a URL tenant segment."""
+    return segment.replace('%20', ' ').casefold()
 
 
 class Blocked(Exception):

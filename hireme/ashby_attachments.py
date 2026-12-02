@@ -14,7 +14,7 @@ import re
 from urllib.parse import parse_qsl, urlsplit
 
 from .ashby_drafts import same, verified_definition_identifier
-from .util import ASHBY_TENANT, Blocked, digest
+from .util import ASHBY_TENANT_NAME, Blocked, digest
 
 VERSION = 1
 HOST = 'ashbyhq-infra-prd-main-app-uploaded-files-us-east-1.s3.us-east-1.amazonaws.com'
@@ -156,10 +156,10 @@ class _Attachments:
                 or not isinstance(variables, dict)
                 or set(variables) != (CREATE_VARIABLES if operation == CREATE else ATTACH_VARIABLES)):
             return False
-        # Ashby preserves the URL's tenant casing in the request. Match the
-        # same ASCII slug used by the draft and final-submission guards.
+        # Ashby sends the decoded board name in the URL's casing. Match it
+        # case-insensitively, as the draft and final-submission guards do.
         tenant = variables['organizationHostedJobsPageName']
-        if not isinstance(tenant, str) or not re.fullmatch(ASHBY_TENANT, tenant) or tenant.lower() != self.identity[0]:
+        if not isinstance(tenant, str) or not re.fullmatch(ASHBY_TENANT_NAME, tenant) or tenant.casefold() != self.identity[0]:
             return False
         self.decode_pending()
         if operation == CREATE:

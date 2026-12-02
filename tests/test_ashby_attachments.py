@@ -23,8 +23,8 @@ DEFINITION = '33333333-3333-4333-8333-333333333333'
 PATH = '_systemfield_resume'
 
 
-def setup(store, job, package):
-    url = 'https://jobs.ashbyhq.com/acme/' + POSTING
+def setup(store, job, package, tenant='acme'):
+    url = f'https://jobs.ashbyhq.com/{tenant}/' + POSTING
     job = {**job, 'url': url, 'host': 'jobs.ashbyhq.com', 'id': digest(url)}
     store.upsert_job(job)
     package = copy.deepcopy({**package, 'url': url, 'job_id': job['id']})
@@ -114,6 +114,16 @@ def test_one_exact_native_upload_and_attachment_acknowledge_the_approved_field(s
     assert browser.ashby_draft.attachment_check()
     assert document['hash'] in browser.ashby_attached_files
     assert not store.db.execute('SELECT 1 FROM applications').fetchone()
+
+
+@pytest.mark.parametrize('name,allowed', [('Skyband Systems', True), ('skyband systems', True),
+                                          ('Skyband%20Systems', False), ('Skyband', False)])
+def test_spaced_board_attachment_requires_the_decoded_board_name(store, job, package, name, allowed):
+    browser, package, document, form = setup(store, job, package, tenant='Skyband%20Systems')
+    req, data, key = operation(CREATE, filename=document['filename'], contentType='application/pdf',
+                               contentLength=len(browser.upload_payloads[document['hash']]),
+                               organizationHostedJobsPageName=name)
+    assert bool(grant_attachment(browser, req, data, key)) is allowed
 
 
 @pytest.mark.parametrize('revealed_question',[False,True])
