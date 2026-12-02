@@ -1816,3 +1816,36 @@ def test_greenhouse_receipt_can_acknowledge_that_the_employer_now_has_the_applic
     assert not submission_receipt(receipt,receipt)
     assert not submission_receipt('We now have your application form.')
     assert not submission_receipt(receipt+' Please complete your application.')
+
+
+def test_post_submit_aborts_name_each_unlisted_host_once_and_only_after_the_click(store):
+    browser=Browser.__new__(Browser);browser.store=store;browser.aid='attempt';browser.attempted=False
+    Browser._note_post_submit_abort(browser,'before.invalid','GET')
+    browser.attempted=True
+    for _ in range(3):Browser._note_post_submit_abort(browser,'tracker.invalid','POST')
+    Browser._note_post_submit_abort(browser,'tracker.invalid','GET')
+    for n in range(30):Browser._note_post_submit_abort(browser,f'host{n}.invalid','GET')
+    rows=[json.loads(row[0]) for row in store.db.execute(
+        "SELECT detail FROM events WHERE kind='post_submit_request_aborted' ORDER BY seq")]
+    assert rows[:2]==[{'host':'tracker.invalid','method':'POST'},{'host':'tracker.invalid','method':'GET'}]
+    assert len(rows)==20 and all(row['host']!='before.invalid' for row in rows)
+
+
+@pytest.mark.parametrize('url,same_path,query',[
+    ('https://job-boards.greenhouse.io/acme/jobs/1/confirmation',True,False),
+    ('https://job-boards.greenhouse.io/acme/jobs/1/confirmation?token=private',True,True),
+    ('https://job-boards.greenhouse.io/acme/jobs/1',False,False)])
+def test_unknown_native_receipt_records_only_the_failed_conditions(store,url,same_path,query):
+    from types import SimpleNamespace
+    browser=Browser.__new__(Browser);browser.store=store;browser.aid='attempt';browser.receipt_baseline=''
+    browser.current_host='job-boards.greenhouse.io';browser.ashby_submission=None;browser.test_url=None
+    browser.native_submission=SimpleNamespace(used=True,acknowledged=True,
+        confirmation_url='https://job-boards.greenhouse.io/acme/jobs/1/confirmation',
+        receipt_matches=lambda page_url:page_url=='https://job-boards.greenhouse.io/acme/jobs/1/confirmation')
+    browser.page=SimpleNamespace(url=url,locator=lambda selector:SimpleNamespace(count=lambda:1))
+    Browser._record_receipt_check(browser,'Thank you for applying. Your application has been received.')
+    row=store.db.execute("SELECT detail FROM events WHERE kind='native_receipt_check'").fetchone()
+    detail=json.loads(row[0])
+    assert detail=={'rendered_receipt':True,'email_inputs':1,'acknowledged':True,'confirmation_url':not query and same_path,
+                    'same_origin':True,'same_path':same_path,'query':query,'fragment':False}
+    assert 'private' not in row[0]

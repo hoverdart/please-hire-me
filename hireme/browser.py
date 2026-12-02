@@ -305,7 +305,7 @@ class Browser:
         self.submission_requests={}
         self.ashby_draft=None;self.ashby_submission=None;self.ashby_draft_fence=None
         self.native_submission=None;self.greenhouse_uploads={};self.greenhouse_upload_fields={};self.greenhouse_native_options={};self.greenhouse_upload_pending={}
-        self.greenhouse_native_locations={}
+        self.greenhouse_native_locations={};self.post_submit_aborts=set()
         self.write_boundary=None
         self.preparing=False
         self.visible=False;self.human_verification_seconds=0
@@ -489,7 +489,9 @@ class Browser:
                   and route.request.method in {'GET','HEAD','OPTIONS','POST'})
         family={self.current_host}
         if 'greenhouse.io' in self.current_host:family|={'boards.greenhouse.io','job-boards.greenhouse.io','boards.eu.greenhouse.io','job-boards.eu.greenhouse.io'}
-        if host not in family|asset_hosts and not recruiting_asset and not hcaptcha:return route.abort()
+        if host not in family|asset_hosts and not recruiting_asset and not hcaptcha:
+            self._note_post_submit_abort(host,route.request.method)
+            return route.abort()
         # Pages may read their standard assets; form writes stay on the current ATS family.
         if route.request.method not in ("GET","HEAD","OPTIONS"):
             allowed={self.current_host}
@@ -501,7 +503,9 @@ class Browser:
             if self.current_host in {"jobs.lever.co","jobs.eu.lever.co"}:allowed|={"api.lever.co"}
             # CAPTCHA endpoints may evaluate passive scoring, but no challenge solving is attempted.
             allowed|={"www.google.com","www.recaptcha.net","recaptcha.google.com"}
-            if host not in allowed and not hcaptcha:return route.abort()
+            if host not in allowed and not hcaptcha:
+                self._note_post_submit_abort(host,route.request.method)
+                return route.abort()
             if self.attempted and self.current_host=='jobs.ashbyhq.com' and host not in {'www.google.com','www.recaptcha.net','recaptcha.google.com'}:
                 try:data=json.loads(route.request.post_data or '')
                 except (ValueError,TypeError):data=None
@@ -797,6 +801,47 @@ class Browser:
                 raise Blocked('posting_fetch_failed','The Ashby posting did not finish rendering before timeout; no fields were filled')
             self.page.wait_for_timeout(100)
 
+    def _note_post_submit_abort(self,host,method):
+        """Name an unlisted host the page tried to reach after the final click.
+
+        A client can stall before its final request when a script or service it
+        waits on is unavailable. Record only the host and method, once each.
+        """
+        if not (self.aid and self.attempted):return
+        seen=self.__dict__.setdefault('post_submit_aborts',set())
+        key=(str(host)[:253],str(method)[:10])
+        if key in seen or len(seen)>=20:return
+        seen.add(key)
+        with contextlib.suppress(Exception):
+            self.store.event('post_submit_request_aborted',self.aid,{'host':key[0],'method':key[1]})
+
+    def _record_submit_control(self,submit):
+        """Describe a final control whose click sent no final request."""
+        with contextlib.suppress(Exception):
+            state=submit.evaluate('''e=>({connected:e.isConnected,disabled:!!e.disabled,
+                busy:e.getAttribute('aria-busy'),label:(e.innerText||e.value||'').trim().slice(0,40)})''',timeout=3000)
+            if isinstance(state,dict):
+                self.store.event('final_control_state',self.aid,{key:state.get(key) for key in ('connected','disabled','busy','label')})
+        with contextlib.suppress(Exception):
+            submit.scroll_into_view_if_needed(timeout=3000)
+            self.page.screenshot(path=str(self.store.root/'screenshots'/(self.aid+'-control.jpg')),type='jpeg',timeout=5000)
+
+    def _record_receipt_check(self,text):
+        """Name the receipt condition that did not hold for an unknown native outcome."""
+        grant=self.native_submission
+        if not grant or not getattr(grant,'used',False):return
+        with contextlib.suppress(Exception):
+            page=urlsplit(self.page.url);expected=urlsplit(getattr(grant,'confirmation_url','') or '')
+            detail={'rendered_receipt':bool(self._rendered_receipt(text)),
+                    'email_inputs':self.page.locator('input[type=email]').count(),
+                    'acknowledged':bool(getattr(grant,'acknowledged',False)),
+                    'confirmation_url':self._native_submission_acknowledged(),
+                    # Shape only: never the URL, its query or fragment values.
+                    'same_origin':(page.scheme,page.hostname)==(expected.scheme,expected.hostname),
+                    'same_path':bool(expected.path) and page.path==expected.path,
+                    'query':bool(page.query),'fragment':bool(page.fragment)}
+            self.store.event('native_receipt_check',self.aid,detail)
+
     def _record_post_submit_denial(self):
         final_grant=self.ashby_submission or self.native_submission
         if (self.denied_write and self.attempted and final_grant
@@ -1061,6 +1106,7 @@ class Browser:
                    and self._native_submission_acknowledged())
         outcome='confirmed' if confirmed else 'awaiting_verification' if self._email_verification(text) else 'unknown'
         if outcome=='confirmed':self._record_native_receipt(job,text)
+        if outcome=='unknown':self._record_receipt_check(text)
         self.store.finish(self.aid,outcome,text,screenshot_name)
         return outcome
 
@@ -1458,7 +1504,7 @@ class Browser:
         self.captcha_command_active=False;self.captcha_deferred_route=None
         self.ashby_submission=None;self.human_verification_seconds=0
         self.native_submission=None;self.greenhouse_uploads={};self.greenhouse_upload_fields={};self.greenhouse_native_options={};self.greenhouse_upload_pending={}
-        self.greenhouse_native_locations={}
+        self.greenhouse_native_locations={};self.post_submit_aborts=set()
         self.write_boundary=None
         self.lever_resume=None
         self.store.check_job_decision(job['id'])
@@ -1875,6 +1921,9 @@ class Browser:
                            and self._native_submission_acknowledged())
                 outcome='not_submitted' if REJECTED.search(text) else 'confirmed' if confirmed else 'awaiting_verification' if self._email_verification(text) else 'unknown'
                 if outcome=='confirmed':self._record_native_receipt(job,text)
+                if outcome=='unknown' and self.ashby_submission and not self.ashby_submission.used:
+                    self._record_submit_control(submit)
+                if outcome=='unknown':self._record_receipt_check(text)
                 if outcome=='unknown' and (closed_platform:=self._close_undispatched_submit(job)):
                     outcome='not_submitted';text=f'No final {closed_platform} application request was dispatched. The submission grant was closed.'
                 # Employer errors/receipts often appear below a long posting.
