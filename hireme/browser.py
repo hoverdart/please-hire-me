@@ -305,7 +305,7 @@ class Browser:
         self.submission_requests={}
         self.ashby_draft=None;self.ashby_submission=None;self.ashby_draft_fence=None
         self.native_submission=None;self.greenhouse_uploads={};self.greenhouse_upload_fields={};self.greenhouse_native_options={};self.greenhouse_upload_pending={}
-        self.greenhouse_native_locations={};self.post_submit_aborts=set()
+        self.greenhouse_native_locations={};self.post_submit_aborts=set();self.post_submit_requests=None;self.post_submit_page_errors=0
         self.write_boundary=None
         self.preparing=False
         self.visible=False;self.human_verification_seconds=0
@@ -341,6 +341,11 @@ class Browser:
         self.page.on("response",self._upload_response)
         self.page.on("dialog",lambda d:d.dismiss())
         self.page.on("download",lambda d:d.cancel())
+        # Network shape after the final click only; see _post_submit_network.
+        self.context.on("request",lambda r:self._post_submit_network('request',r))
+        self.context.on("requestfinished",lambda r:self._post_submit_network('finished',r))
+        self.context.on("requestfailed",lambda r:self._post_submit_network('failed',r))
+        self.page.on("pageerror",self._post_submit_page_error)
         return self
 
     def __exit__(self,*exc):
@@ -839,6 +844,52 @@ class Browser:
         seen.add(key)
         with contextlib.suppress(Exception):
             self.store.event('post_submit_request_aborted',self.aid,{'host':key[0],'method':key[1]})
+
+    def _post_submit_network(self,kind,request):
+        """Track which hosts the page contacts after the final click.
+
+        A client that never sends its final request is waiting on something.
+        Record failed requests (host, method, type and Chromium's error code)
+        as they happen; pending ones are summarized with an unknown outcome.
+        Paths, queries and bodies are never recorded.
+        """
+        if not (getattr(self,'aid',None) and getattr(self,'attempted',False)):return
+        with contextlib.suppress(Exception):
+            state=self.__dict__.get('post_submit_requests')
+            if state is None:state=self.__dict__['post_submit_requests']={'pending':{},'hosts':{},'failed':0}
+            shape=(str(urlsplit(request.url).hostname)[:253],str(request.method)[:10],str(request.resource_type)[:20])
+            if kind=='request':
+                if len(state['pending'])<500:state['pending'][id(request)]=shape
+                if shape[0] in state['hosts'] or len(state['hosts'])<50:
+                    state['hosts'][shape[0]]=state['hosts'].get(shape[0],0)+1
+                return
+            state['pending'].pop(id(request),None)
+            if kind=='failed' and state['failed']<30:
+                state['failed']+=1
+                failure=request.failure
+                code=re.match(r'net::[A-Z_]{1,60}',failure or '')
+                self.store.event('post_submit_request_failed',self.aid,{'host':shape[0],'method':shape[1],'type':shape[2],
+                    'failure':code.group(0) if code else 'other'})
+
+    def _post_submit_page_error(self,error):
+        """Name an uncaught page error after the final click, never its values."""
+        if not (getattr(self,'aid',None) and getattr(self,'attempted',False)):return
+        with contextlib.suppress(Exception):
+            count=self.__dict__.get('post_submit_page_errors',0)
+            if count>=10:return
+            self.__dict__['post_submit_page_errors']=count+1
+            message=re.sub(r'\S+@\S+|https?://\S+|\d+','#',str(getattr(error,'message','') or ''))[:120]
+            self.store.event('post_submit_page_error',self.aid,{'name':str(getattr(error,'name','') or 'Error')[:40],'message':message})
+
+    def _record_post_submit_network(self):
+        state=self.__dict__.get('post_submit_requests')
+        with contextlib.suppress(Exception):
+            pending={}
+            for shape in (state or {}).get('pending',{}).values():
+                key='|'.join(shape);pending[key]=pending.get(key,0)+1
+            self.store.event('post_submit_network',self.aid,{'hosts':dict((state or {}).get('hosts',{})),
+                'pending':[{'host':k.split('|')[0],'method':k.split('|')[1],'type':k.split('|')[2],'count':n}
+                           for k,n in sorted(pending.items())[:20]]})
 
     def _record_submit_control(self,submit):
         """Describe a final control whose click sent no final request."""
@@ -1529,7 +1580,7 @@ class Browser:
         self.captcha_command_active=False;self.captcha_deferred_route=None
         self.ashby_submission=None;self.human_verification_seconds=0
         self.native_submission=None;self.greenhouse_uploads={};self.greenhouse_upload_fields={};self.greenhouse_native_options={};self.greenhouse_upload_pending={}
-        self.greenhouse_native_locations={};self.post_submit_aborts=set()
+        self.greenhouse_native_locations={};self.post_submit_aborts=set();self.post_submit_requests=None;self.post_submit_page_errors=0
         self.write_boundary=None
         self.lever_resume=None
         self.store.check_job_decision(job['id'])
@@ -1948,7 +1999,8 @@ class Browser:
                 if outcome=='confirmed':self._record_native_receipt(job,text)
                 if outcome=='unknown' and self.ashby_submission and not self.ashby_submission.used:
                     self._record_submit_control(submit)
-                if outcome=='unknown':self._record_receipt_check(text)
+                if outcome=='unknown':
+                    self._record_receipt_check(text);self._record_post_submit_network()
                 if outcome=='unknown' and (closed_platform:=self._close_undispatched_submit(job)):
                     outcome='not_submitted';text=f'No final {closed_platform} application request was dispatched. The submission grant was closed.'
                 # Employer errors/receipts often appear below a long posting.
