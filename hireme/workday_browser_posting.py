@@ -44,18 +44,23 @@ def verified_posting(page,job,checkpoint,*,saved_application=None):
                 headers:{accept:'application/json'},signal:c.signal});
                 const text=await r.text();if(text.length>2000000)throw new Error('Oversized posting');
                 let data=null;try{data=JSON.parse(text)}catch{}
-                return {status:r.status,data,challenge:r.headers.get('cf-mitigated')==='challenge'};
+                const headers={};
+                for(const name of ['retry-after','server','cf-ray','content-type']){const value=r.headers.get(name);if(value!==null)headers[name]=value;}
+                return {status:r.status,data,challenge:r.headers.get('cf-mitigated')==='challenge',headers};
             }finally{clearTimeout(timer);}
         }''',url)
     except Exception:result=None
     identity=None;saved_proof=None
     questionnaires={}
     status=result.get('status') if isinstance(result,dict) else None
-    if isinstance(result,dict) and result.get('challenge') is True:
+    if isinstance(result,dict) and (result.get('challenge') is True or status==429):
+        from .discovery import workday_response_signature
         from .posting_inspection import CHALLENGED
-        raise Blocked('workday_rate_limited',CHALLENGED+' (posting record); no request is retried')
-    if status==429:
-        raise Blocked('workday_rate_limited','Workday is rate limiting this connection (HTTP 429 on the posting record); no request is retried')
+        error=(Blocked('workday_rate_limited',CHALLENGED+' (posting record); no request is retried') if result.get('challenge') is True
+               else Blocked('workday_rate_limited','Workday is rate limiting this connection (HTTP 429 on the posting record); no request is retried'))
+        headers=result.get('headers')
+        error.response=workday_response_signature(headers if isinstance(headers,dict) else {})
+        raise error
     if status==403:
         # Only Workday's own JSON refusal closes a requisition. An edge or
         # HTML denial is unverified and read again in a later cycle.

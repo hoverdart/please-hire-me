@@ -114,3 +114,55 @@ def test_rate_limit_event_records_which_signal_fired(store, monkeypatch, detail,
     posting_inspection.refresh_candidates(store, rows(store, jobs), store.settings(), 10)
     event = json.loads(store.db.execute("SELECT detail FROM events WHERE kind='workday_rate_limited'").fetchone()[0])
     assert event['signal'] == signal and workday_backoff_until(store) is not None
+
+
+def test_signature_keeps_only_fixed_header_facts():
+    from hireme.discovery import workday_response_signature
+    assert workday_response_signature({'retry-after': '3600', 'server': 'cloudflare', 'cf-ray': 'abc-SJC',
+                                       'content-type': 'text/html; charset=UTF-8', 'set-cookie': 'secret=1'}) == {
+        'retry_after': 3600, 'server': 'cloudflare', 'edge': 'cloudflare', 'content_type': 'text/html'}
+    assert workday_response_signature({'retry-after': 'Wed, 21 Oct 2026 07:28:00 GMT', 'server': '<script>',
+                                       'content-type': 'application/x-evil'}) == {}
+    assert workday_response_signature({'retry-after': str(30 * 24 * 3600)}) == {}
+    assert workday_response_signature(None) == {}
+
+
+def test_retry_after_extends_but_never_shortens_the_backoff(store):
+    import time
+    from hireme import discovery
+    record_workday_rate_limit(store, 'posting_details', 'http_429', {'retry_after': 60})
+    short = workday_backoff_until(store)
+    assert short >= time.time() + discovery.WORKDAY_PORTAL_INTERVAL[True] - 5
+    store.db.execute("DELETE FROM sources WHERE id='portals:workday'")
+    record_workday_rate_limit(store, 'posting_details', 'http_429', {'retry_after': 40 * 3600})
+    assert workday_backoff_until(store) >= time.time() + 40 * 3600 - 5
+    store.db.execute("DELETE FROM sources WHERE id='portals:workday'")
+    record_workday_rate_limit(store, 'posting_details', 'http_429', {'retry_after': True})
+    assert workday_backoff_until(store) < time.time() + 7 * 3600
+
+
+def test_page_429_records_which_layer_answered(store, monkeypatch):
+    import json
+    store.update_settings({'allowed_application_ats': ['ashby', 'greenhouse', 'workday']})
+    jobs = [workday_job(store, 'alpha')]
+
+    def inspect(s, job):
+        error = Blocked('workday_rate_limited', 'Workday is rate limiting this connection (HTTP 429 on the posting page); no request is retried')
+        error.response = {'retry_after': 7200, 'edge': 'cloudflare', 'content_type': 'text/html'}
+        raise error
+    monkeypatch.setattr(posting_inspection, 'inspect', inspect)
+    posting_inspection.refresh_candidates(store, rows(store, jobs), store.settings(), 10)
+    event = json.loads(store.db.execute("SELECT detail FROM events WHERE kind='workday_rate_limited'").fetchone()[0])
+    assert event['response'] == {'retry_after': 7200, 'edge': 'cloudflare', 'content_type': 'text/html'}
+    assert event['signal'] == 'http_429'
+
+
+def test_api_429_carries_its_response_signature():
+    from hireme.workday_browser_posting import verified_posting
+    url = 'https://alpha.wd1.myworkdayjobs.com/External/job/Boston-MA/Software-Engineer-Intern--Summer-2027-_R100'
+    page = SimpleNamespace(evaluate=lambda script, arg: {'status': 429, 'data': None,
+                                                         'headers': {'retry-after': '120', 'content-type': 'application/json'}})
+    with pytest.raises(Blocked) as error:
+        verified_posting(page, {'url': url, 'title': 'Software Engineer Intern'}, lambda: None)
+    assert error.value.reason == 'workday_rate_limited'
+    assert error.value.response == {'retry_after': 120, 'content_type': 'application/json'}
