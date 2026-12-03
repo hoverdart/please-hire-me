@@ -77,9 +77,11 @@ def inspect(store,job):
                 if workday and loaded is not None and (loaded.status==429 or (loaded.headers or {}).get('cf-mitigated')=='challenge'):
                     # Workday's edge throttles by client address. Never wait
                     # out or answer its challenge; stop all Workday reads.
-                    if loaded.status==429:
-                        raise Blocked('workday_rate_limited','Workday is rate limiting this connection (HTTP 429 on the posting page); no request is retried')
-                    raise Blocked('workday_rate_limited',CHALLENGED+' (posting page); no request is retried')
+                    from .discovery import workday_response_signature
+                    error=(Blocked('workday_rate_limited','Workday is rate limiting this connection (HTTP 429 on the posting page); no request is retried')
+                           if loaded.status==429 else Blocked('workday_rate_limited',CHALLENGED+' (posting page); no request is retried'))
+                    error.response=workday_response_signature(loaded.headers or {})
+                    raise error
                 if job['host'].endswith('.myworkdayjobs.com'):
                     from .workday_browser_posting import verified_posting
                     job=verified_posting(reader.page,job,store.checkpoint)
@@ -169,7 +171,8 @@ def refresh_candidates(store,rows,settings,limit):
                 # Held as a transient read failure; the shared backoff decides
                 # when any Workday tenant is contacted again.
                 record_workday_rate_limit(store,'posting_details',
-                    'challenge' if (error.detail or '').startswith(CHALLENGED) else 'http_429');workday_paused=True
+                    'challenge' if (error.detail or '').startswith(CHALLENGED) else 'http_429',
+                    getattr(error,'response',None));workday_paused=True
                 store.block(job['id'],'posting_fetch_failed',error.detail);hold(store,job,'posting_fetch_failed',error.detail,'screening')
                 continue
             store.block(job['id'],error.reason,error.detail);hold(store,job,error.reason,error.detail,'screening')

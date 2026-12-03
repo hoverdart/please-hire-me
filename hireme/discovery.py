@@ -403,12 +403,43 @@ def workday_quiet_until(store):
     return None
 
 
-def record_workday_rate_limit(store,source,signal=None):
-    """Any Workday 429 or edge challenge backs off every Workday read: both apply by client address."""
+def workday_response_signature(headers):
+    """Which layer refused a Workday read, from fixed response headers only.
+
+    Records whether Workday's edge or its application answered and any
+    Retry-After it asked for. No body, cookie or URL is kept.
+    """
+    def header(name):
+        value=None
+        try:value=headers.get(name)
+        except AttributeError:pass
+        return value.strip() if isinstance(value,str) else None
+    signature={}
+    try:
+        retry=int(header('retry-after') or '')
+        if 0<=retry<=7*24*3600:signature['retry_after']=retry
+    except ValueError:pass
+    server=header('server')
+    if server and re.fullmatch(r'[A-Za-z0-9 ._/()-]{1,40}',server):signature['server']=server.casefold()
+    if header('cf-ray'):signature['edge']='cloudflare'
+    kind=(header('content-type') or '').split(';')[0].strip().casefold()
+    if kind in {'application/json','text/html','text/plain'}:signature['content_type']=kind
+    return signature
+
+
+def record_workday_rate_limit(store,source,signal=None,response=None):
+    """Any Workday 429 or edge challenge backs off every Workday read: both apply by client address.
+
+    A Retry-After longer than the exponential backoff is honoured (capped at
+    the maximum backoff); a shorter one never shortens it.
+    """
+    response=response if isinstance(response,dict) else {}
+    retry_after=response.get('retry_after') if type(response.get('retry_after')) is int else None
     _,previous=_workday_portal_due(store,time.time())
-    _record_workday_portal(store,{'rate_limited':True,'retry_after':None,'requests':0},previous,time.time())
+    _record_workday_portal(store,{'rate_limited':True,'retry_after':retry_after,'requests':0},previous,time.time())
     detail={'source':source,'until':workday_backoff_until(store)}
     if signal in {'http_429','challenge'}:detail['signal']=signal
+    if response:detail['response']=response
     store.event('workday_rate_limited',WORKDAY_PORTAL_SOURCE,detail)
 
 
