@@ -468,7 +468,7 @@ def test_human_wait_observes_sent_request_with_lingering_frame_without_restartin
 
 
 @pytest.mark.parametrize('surveys',[False,True])
-@pytest.mark.parametrize('mode',['complete','lingering_frame','bad_ack','changed_payload','changed_field','timeout','pause','stall'])
+@pytest.mark.parametrize('mode',['complete','lingering_frame','bad_ack','changed_payload','changed_field','timeout','pause','stall','unready'])
 def test_browser_human_handoff_preserves_one_intent_and_exact_native_submission(store,monkeypatch,surveys,mode):
     monkeypatch.setattr('hireme.browser.public_host',lambda host:True)
     # Keep the official board read local; a live API call made this test
@@ -515,6 +515,9 @@ if(mode==='changed_payload')finalPayload.variables.answer='unapproved';
 try{const response=await fetch(endpoint,{method:'POST',body:JSON.stringify(finalPayload)});if(response.ok){
 const frame=document.getElementById('fixture-challenge');document.body.innerHTML='Thank you for applying. Your application was received.';if(frame)document.body.append(frame);}}catch{}
 });</script>'''
+    if mode=='unready':
+        # The vendor library loaded but never reports ready.
+        html=html.replace('<script>','<script src="https://www.recaptcha.net/recaptcha/enterprise.js?render=fixture"></script><script>window.grecaptcha={enterprise:{render(){},ready(){},execute(){}}};',1)
     html=documents.html(html)
     headed=os.environ.get('HIREME_TEST_HUMAN_VISIBLE')=='1'
     if headed:store.update_settings({'headless':False})
@@ -527,6 +530,7 @@ const frame=document.getElementById('fixture-challenge');document.body.innerHTML
         store.update_settings({'headless':False,'human_verification_wait_seconds':1 if mode=='timeout' else 10})
         # A hidden challenge leaves the click waiting without a visible prompt.
         if mode=='stall':monkeypatch.setattr('hireme.browser.ASHBY_OUTCOME_SECONDS',2)
+        monkeypatch.setattr('hireme.browser.ASHBY_VERIFICATION_READY_SECONDS',1)
         if not headed:b.visible=True
         assert b.visible
         actual_event=store.event
@@ -557,6 +561,12 @@ const frame=document.getElementById('fixture-challenge');document.body.innerHTML
                 route.fulfill(status=200,content_type='text/html',body='<p>Synthetic challenge</p>' if 'www.google.com' in route.request.url else html)
             else:b._route(Route(route))
         b.page.route('**/*',serve)
+        if mode=='unready':
+            with pytest.raises(Blocked,match='verification_client_unready'):b.apply(job)
+            assert clicks==[] and writes==[] and remote=={}
+            assert not store.db.execute('SELECT 1 FROM remote_draft_steps').fetchone()
+            assert not store.db.execute("SELECT 1 FROM events WHERE kind='submit_intent'").fetchone()
+            return
         if mode in {'complete','lingering_frame'}:assert b.apply(job)=='confirmed'
         elif mode=='bad_ack':assert b.apply(job)=='unknown'
         elif mode in {'timeout','stall'}:assert b.apply(job)=='not_submitted'

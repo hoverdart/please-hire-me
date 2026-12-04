@@ -304,6 +304,8 @@ def display_available():
 # Ashby's client awaits reCAPTCHA and its device check before sending the
 # final request; on the Pi that alone took about 17 seconds.
 ASHBY_OUTCOME_SECONDS=90
+# Ready normally fires within seconds, but took 27 s once on the Pi.
+ASHBY_VERIFICATION_READY_SECONDS=60
 
 
 class Browser:
@@ -323,6 +325,7 @@ class Browser:
         self.visible=False;self.human_verification_seconds=0
         self.receipt_baseline=''
         self.captcha_command_active=False;self.captcha_deferred_route=None
+        self.ashby_verification_ready=False
 
     def __enter__(self):
         from patchright.sync_api import sync_playwright
@@ -811,6 +814,35 @@ class Browser:
         # Network idle is a bounded hydration aid, not a requirement on analytics-heavy sites.
         with contextlib.suppress(Exception):self.page.wait_for_load_state('networkidle',timeout=4000)
         if self.ashby_draft:self._wait_ashby_ready()
+
+    def _await_ashby_verification_client(self,job):
+        """Wait for Ashby's reCAPTCHA client before the first draft save.
+
+        Ashby's Submit handler waits on grecaptcha.enterprise.ready() with no
+        timeout; a client that never readies leaves the click sending nothing.
+        Once a draft field is saved the posting can never be retried, so a
+        client that is not ready stops here, with nothing saved. This only
+        waits for the vendor library; it never interacts with a challenge.
+        """
+        if self.attempted or self.ashby_draft_fence:return
+        if not self.page.get_by_role('button',name=re.compile(r'^submit application$',re.I)).count():return
+        started=time.monotonic()
+        state=self.page.evaluate("""seconds=>new Promise(resolve=>{
+            let settled=false;
+            const done=value=>{if(!settled){settled=true;resolve(value)}};
+            setTimeout(()=>done('timeout'),seconds*1000);
+            const poll=()=>{if(settled)return;
+                const g=window.grecaptcha&&window.grecaptcha.enterprise;
+                if(g&&typeof g.render==='function'){g.ready(()=>done('ready'));return}
+                // Ashby adds the script when the form mounts; none means no site key.
+                if(!g&&!document.querySelector('script[src*="recaptcha/enterprise.js"]')){done('absent');return}
+                setTimeout(poll,250)};
+            poll();})""",ASHBY_VERIFICATION_READY_SECONDS,isolated_context=False)
+        self.store.event('ashby_verification_client',job['id'],{'state':state if state in {'ready','absent','timeout'} else 'other',
+            'seconds':round(time.monotonic()-started,1)})
+        if state!='ready' and state!='absent':
+            raise Blocked('verification_client_unready',"Ashby's verification client did not become ready; nothing was saved or submitted")
+        self.ashby_verification_ready=True
 
     def _wait_ashby_ready(self):
         # Ashby's client can replace a renamed tenant after the old page has
@@ -1608,7 +1640,7 @@ class Browser:
         self.ashby_attachment_state=None;self.post_submit_denial_recorded=False;self.ashby_draft_fence=None
         self.ashby_preflight_metadata=None;self.ashby_preflight_fields=None;self.approved_application=None
         self.captcha_command_active=False;self.captcha_deferred_route=None
-        self.ashby_submission=None;self.human_verification_seconds=0
+        self.ashby_submission=None;self.human_verification_seconds=0;self.ashby_verification_ready=False
         self.native_submission=None;self.greenhouse_uploads={};self.greenhouse_upload_fields={};self.greenhouse_native_options={};self.greenhouse_upload_pending={}
         self.greenhouse_native_locations={};self.post_submit_aborts=set();self.post_submit_requests=None;self.post_submit_page_errors=0
         self.write_boundary=None
@@ -1748,6 +1780,8 @@ class Browser:
                     if len(targets)==1 and '' not in targets:apply=apply.first
                 if apply.count()!=1 or apply.evaluate('(e)=>!!e.closest("form")'):raise Blocked('unsupported_form','No unambiguous navigation-only application entry')
                 apply.click();self._wait_ready();continue
+            if self.ashby_draft and live and not self.ashby_verification_ready:
+                self._await_ashby_verification_client(job)
             dropdowns=[f for f in fields if f['type']=='combobox' and field_key(f['label']) not in ('school','location')]
             if len(dropdowns)>=2 and not any(f['options'] for f in dropdowns):
                 raise Blocked('posting_fetch_failed','No dropdown on the application loaded its choices; nothing was submitted')
