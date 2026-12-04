@@ -218,6 +218,8 @@ APPLICATION_COLUMNS = 'id,job_id,company_key,state,package,hash,created,updated,
 
 # A retry authorization that accepts a freshly prepared, validated package.
 FRESH_RETRY = "fresh"
+# Automatic fresh retries per posting for provably undispatched Ashby attempts.
+AUTOMATIC_FRESH_RETRIES = 2
 
 
 class Store:
@@ -1001,12 +1003,22 @@ class Store:
         if not isinstance(note,str) or len(note.strip())<10:raise ValueError('Explain why this application can be retried')
         with self.transaction():
             app=self.db.execute('SELECT * FROM applications WHERE id=?',(aid,)).fetchone()
-            if not app or app['state']!='not_submitted':raise ValueError('Reconcile as not submitted before retrying')
-            job=self.db.execute('SELECT host FROM jobs WHERE id=?',(app['job_id'],)).fetchone()
+            archived=None if app else self.db.execute('SELECT * FROM archived_applications WHERE id=?',(aid,)).fetchone()
+            record=app or archived
+            if not record or record['state']!='not_submitted':raise ValueError('Reconcile as not submitted before retrying')
+            job=self.db.execute('SELECT host FROM jobs WHERE id=?',(record['job_id'],)).fetchone()
             if not job or job['host']!='jobs.ashbyhq.com':raise ValueError('A fresh retry is limited to Ashby attempts')
             if self.db.execute("""SELECT 1 FROM events WHERE kind IN ('ashby_submission_write','ashby_submission_response','submission_response')
                     AND subject=? LIMIT 1""",(aid,)).fetchone():
                 raise ValueError('A final request left this attempt; only an exact approved retry is possible')
+            if archived:
+                # An unused exact-package approval whose package went stale.
+                auth=self.db.execute('SELECT * FROM retry_authorizations WHERE previous_id=?',(aid,)).fetchone()
+                if not auth or auth['state']!='available' or self.db.execute('SELECT 1 FROM applications WHERE job_id=?',(record['job_id'],)).fetchone():
+                    raise ValueError('Only an unused, unreserved retry approval can become a fresh retry')
+                self.db.execute('UPDATE retry_authorizations SET package_hash=?,source_revision=? WHERE previous_id=?',(FRESH_RETRY,FRESH_RETRY,aid))
+                self.event('retry_authorization_renewed',aid,{'previous_authorization':dict(auth),'note':note,'fresh_package':True})
+                return record['job_id']
             self.check_job_decision(app['job_id'])
             columns=APPLICATION_COLUMNS.split(',')
             self.db.execute('INSERT INTO archived_applications VALUES('+','.join('?' for _ in range(len(columns)+1))+')',
@@ -1017,6 +1029,27 @@ class Store:
             self.db.execute('DELETE FROM applications WHERE id=?',(aid,))
             self.db.execute("UPDATE jobs SET status='discovered',reason='',updated=? WHERE id=?",(now(),app['job_id']))
             return app['job_id']
+
+    def retry_undispatched_ashby(self, limit=AUTOMATIC_FRESH_RETRIES):
+        """Retry Ashby attempts whose final request provably never left.
+
+        Applicant decision (2026-12-04): such an attempt sent the employer
+        nothing, so a later run may try again with a fresh package, at most
+        `limit` automatic retries per posting. The closed grant's
+        native_submission_not_dispatched evidence is required.
+        """
+        retried=[]
+        rows=self.db.execute("""SELECT a.id,a.job_id FROM applications a JOIN jobs j ON j.id=a.job_id
+            WHERE a.state='not_submitted' AND j.host='jobs.ashbyhq.com'
+            AND EXISTS(SELECT 1 FROM events e WHERE e.kind='native_submission_not_dispatched' AND e.subject=a.id)""").fetchall()
+        for row in rows:
+            earlier=self.db.execute("""SELECT COUNT(*) FROM retry_authorizations WHERE job_id=?""",(row['job_id'],)).fetchone()[0]
+            if earlier>=limit:continue
+            try:
+                self.retry_fresh(row['id'],'Automatic: no final Ashby application request left the browser (applicant decision 2026-12-04)')
+            except (ValueError,Blocked):continue
+            retried.append(row['job_id'])
+        return retried
 
     def renew_retry_authorization(self,aid,note,package):
         """Explicitly replace an unused approval; never release a reservation."""

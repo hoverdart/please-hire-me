@@ -130,6 +130,9 @@ def cycle(store,repo,discover=True,live=True,limit=None,browser_factory=Browser,
         store.recover()
         from .reports import recover_reports
         recover_reports(store)
+        if live and not paused_at_start:
+            retried=store.retry_undispatched_ashby()
+            if retried:store.event('undispatched_ashby_retried',None,{'jobs':retried})
         store.run_generation=store.control_generation() if live else None
         store.preparation_generation=(store.control_generation() if requested_generation is None else requested_generation) if not live else None
         rid=uuid.uuid4().hex; s=store.settings(); count=0; attempts=0; reasons={}; outcomes={}; start=time.monotonic();discovered_count=None;eligible_count=None
