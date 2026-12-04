@@ -13,6 +13,7 @@ from .browser_observation import retry_dom_read
 from .util import Blocked
 
 HOSTS = {'jobs.ashbyhq.com', 'jobs.lever.co', 'jobs.eu.lever.co'}
+KEYSTROKE_OVERHEAD_MS = 250
 # A completed hCaptcha checkbox may stay mounted. Ignore just that checkbox
 # once the SDK marks it answered. A separate challenge frame still wins.
 FRAMES = ('iframe[src*="bframe"],iframe[src*="challenges.cloudflare.com"],'
@@ -44,7 +45,10 @@ def enter_text(browser, control, value):
     control.press('ControlOrMeta+a')
     if value:
         delay = randint(80, 150)
-        control.press_sequentially(value, delay=delay, timeout=15000 + len(value) * delay)
+        # Each keystroke also costs a browser round trip: a 949-character
+        # answer exceeded delay-only time on the Pi after saving earlier fields,
+        # which leaves the posting fenced. Budget that overhead per character.
+        control.press_sequentially(value, delay=delay, timeout=30000 + len(value) * (delay + KEYSTROKE_OVERHEAD_MS))
     else:
         control.press('Backspace')
 

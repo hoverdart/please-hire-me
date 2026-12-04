@@ -145,3 +145,13 @@ def test_answered_checkbox_can_remain_mounted_while_a_second_challenge_still_pau
         browser.page.evaluate("""document.body.insertAdjacentHTML('beforeend',
                               '<iframe src="about:blank#hcaptcha.com&frame=challenge"></iframe>')""")
         assert verification_prompt(browser.page, email_codes=True).reason == 'captcha_blocked'
+
+
+def test_long_paced_answer_budgets_per_keystroke_overhead(monkeypatch):
+    from types import SimpleNamespace
+    calls=[]
+    control=SimpleNamespace(press=lambda *a,**k:None,press_sequentially=lambda value,**k:calls.append(k))
+    monkeypatch.setattr('hireme.form_interaction.randint',lambda a,b:100)
+    enter_text(SimpleNamespace(current_host='jobs.ashbyhq.com'),control,'x'*949)
+    # 949 characters at 100 ms each plus a 250 ms round trip, not delay alone.
+    assert calls==[{'delay':100,'timeout':30000+949*350}]
