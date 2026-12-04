@@ -369,8 +369,34 @@ class GreenhouseAdapter(SingleStepAdapter):
 class LeverPostingAdapter(SingleStepAdapter):
     """The /apply page omits the posting body; verify the public read before writing."""
     version=3
+    # 1: screening adopts the official title instead of holding a posting
+    # whose list title was abbreviated or later edited by the employer.
+    official_read_version=1
+
+    def public_posting(self,job,*,checkpoint=None,deadline=None):
+        """The exact requisition's official record, with the employer's own title."""
+        from .util import now
+        data,_,_,_=self._official(job,checkpoint=checkpoint,deadline=deadline)
+        title=' '.join(html.unescape(data['text']).split())
+        if not title:return None
+        categories=data.get('categories') if isinstance(data.get('categories'),dict) else {}
+        location=categories.get('location')
+        return {**job,'title':title[:500],'description':lever_posting_text(data,required=True)[:100000],
+                'location':location.strip()[:1000] if isinstance(location,str) and location.strip() else job.get('location',''),
+                '_employer_posting_read':now()}
 
     def navigation(self,job,*,checkpoint=None,deadline=None):
+        data,parsed,site,req=self._official(job,checkpoint=checkpoint,deadline=deadline)
+        normalize=lambda value:re.sub(r'\s+',' ',html.unescape(value)).strip().casefold()
+        if normalize(data['text'])!=normalize(job['title']):raise Blocked('posting_changed_review','The employer posting title changed')
+        text=lever_posting_text(data,required=True)
+        if checkpoint:checkpoint()
+        # The official read binds this route to the exact requisition. Lever
+        # sometimes renders Apply links without text when localization fails;
+        # opening the verified route avoids depending on those link labels.
+        return f'https://{parsed.hostname}/{site}/{req}/apply',text
+
+    def _official(self,job,*,checkpoint=None,deadline=None):
         from urllib.parse import urlsplit
         from urllib.error import HTTPError,URLError
         from .net import Network
@@ -390,19 +416,12 @@ class LeverPostingAdapter(SingleStepAdapter):
         except (ValueError,TypeError):raise Blocked('posting_inspection_review','Lever posting response is not recognized') from None
         if not isinstance(data,dict) or data.get('id')!=req or not isinstance(data.get('text'),str):
             raise Blocked('posting_inspection_review','Lever requisition identity could not be verified')
-        normalize=lambda value:re.sub(r'\s+',' ',html.unescape(value)).strip().casefold()
-        if normalize(data['text'])!=normalize(job['title']):raise Blocked('posting_changed_review','The employer posting title changed')
         for key,suffix in [('hostedUrl',''),('applyUrl','/apply')]:
             target=urlsplit(data.get(key,'') if isinstance(data.get(key),str) else '')
             if (target.scheme!='https' or target.hostname!=parsed.hostname or target.port not in (None,443)
                     or target.username or target.password or target.path.rstrip('/')!=f'/{site}/{req}'+suffix):
                 raise Blocked('posting_changed_review','Lever response refers to a different posting')
-        text=lever_posting_text(data,required=True)
-        if checkpoint:checkpoint()
-        # The official read binds this route to the exact requisition. Lever
-        # sometimes renders Apply links without text when localization fails;
-        # opening the verified route avoids depending on those link labels.
-        return f'https://{parsed.hostname}/{site}/{req}/apply',text
+        return data,parsed,site,req
 
 
 class WorkdayPostingAdapter(SingleStepAdapter):

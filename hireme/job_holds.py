@@ -239,6 +239,9 @@ def dependency(store, job, kind, reason=None, *, legacy_information=False, infor
             # postings are rechecked once under the current listing rules.
             from .ats_adapters import AshbyPostingAdapter
             data['ashby_listing']=AshbyPostingAdapter.listing_version
+        if posting.get('host') in {'jobs.lever.co','jobs.eu.lever.co'}:
+            from .ats_adapters import LeverPostingAdapter
+            data['lever_official_read']=LeverPostingAdapter.official_read_version
     if reason=='form_changed':
         # A repaired snapshot can reassess previously changed forms. Existing
         # uncertain submissions and draft writes remain excluded by ready().

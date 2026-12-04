@@ -126,7 +126,8 @@ def refresh_candidates(store,rows,settings,limit):
         job=json.loads(row['payload'])
         workday=job['host'].endswith('.myworkdayjobs.com')
         if workday_paused and workday:continue
-        stale=(job['host']=='jobs.ashbyhq.com' and store.db.execute(
+        # An official read adopts the employer's own title for these hosts.
+        stale=(job['host'] in {'jobs.ashbyhq.com','jobs.lever.co','jobs.eu.lever.co'} and store.db.execute(
             "SELECT 1 FROM job_holds WHERE job_id=? AND reason='posting_changed_review'",(job['id'],)).fetchone())
         if not (needs_details(job) or stale):
             # The ordinary eligibility pass already checked public listing text.
