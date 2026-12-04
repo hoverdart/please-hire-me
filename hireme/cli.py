@@ -108,6 +108,7 @@ def main(argv=None):
     p=sub.add_parser('rollout',help='Commission a staged Lever/Ashby/Greenhouse/Workday rollout against this installed code')
     p.add_argument('stage',choices=['dry_run','controlled','restricted'])
     p=sub.add_parser('retry-not-submitted');p.add_argument('application_id');p.add_argument('--note',required=True);p.add_argument('--approved-package',type=Path)
+    p.add_argument('--fresh',action='store_true',help='Ashby only: prepare a new package when no final request ever left')
     p=sub.add_parser('renew-retry');p.add_argument('application_id');p.add_argument('--note',required=True);p.add_argument('--approved-package',type=Path,required=True)
     p=sub.add_parser('login');p.add_argument('url')
     p=sub.add_parser('connection',help='Manage an optional job-platform connection on this machine')
@@ -412,7 +413,10 @@ def main(argv=None):
                 path=args.approved_package
                 if path.is_symlink() or not path.is_file() or path.stat().st_size>2*1024*1024:raise ValueError('Choose a private reviewed application package JSON up to 2 MiB')
                 package=json.loads(path.read_text())
-            print(json.dumps({'job_id':store.retry_not_submitted(args.application_id,args.note,package)}))
+            if args.fresh:
+                if package is not None:raise ValueError('A fresh retry prepares its own package')
+                print(json.dumps({'job_id':store.retry_fresh(args.application_id,args.note)}))
+            else:print(json.dumps({'job_id':store.retry_not_submitted(args.application_id,args.note,package)}))
         elif args.command=='renew-retry':
             path=args.approved_package
             if path.is_symlink() or not path.is_file() or path.stat().st_size>2*1024*1024:raise ValueError('Choose a private reviewed application package JSON up to 2 MiB')

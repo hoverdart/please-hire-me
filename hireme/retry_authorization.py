@@ -26,7 +26,8 @@ def permits(store, previous, job_id, application_id=None):
         following=store.application_record(auth['application_id'])
         if following and following['state']=='not_submitted' and following['id']!=previous['id']:
             return permits(store,following,job_id,application_id)
-    if auth['source_revision']!=source_revision(store,job_id):return False
+    from .store import FRESH_RETRY
+    if auth['source_revision']!=FRESH_RETRY and auth['source_revision']!=source_revision(store,job_id):return False
     if auth['state']=='available':return True
     owners=getattr(store,'retry_owners',{})
     return (auth['state'] in {'reserved','consumed'}
@@ -38,7 +39,8 @@ def check_package(store,job,package,*,claim=False):
     auth=authorization(store,job['id'])
     if not auth:return
     previous=store.application_record(auth['previous_id'])
-    if not previous or not permits(store,previous,job['id']) or digest(package)!=auth['package_hash']:
+    from .store import FRESH_RETRY
+    if not previous or not permits(store,previous,job['id']) or (auth['package_hash']!=FRESH_RETRY and digest(package)!=auth['package_hash']):
         raise Blocked('retry_authorization_changed','Explicitly approve the exact package before retrying this reconciled attempt')
     if claim and auth['state']=='available':
         if store.db.in_transaction:
