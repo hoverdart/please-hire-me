@@ -1908,3 +1908,12 @@ def test_post_submit_network_names_failed_and_pending_hosts_without_paths(store)
         'pending':[{'host':'www.google.com','method':'POST','type':'xhr','count':1}]}
     assert rows['post_submit_page_error']=={'name':'TypeError','message':'Cannot read # at # #'}
     assert 'private' not in json.dumps(rows) and 'candidate' not in json.dumps(rows)
+
+
+def test_custom_match_receipt_needs_the_thanks_and_the_follow_up():
+    receipt='Thanks for applying to ATOMS.\nIf there’s a strong match, we’ll be in touch soon.'
+    assert submission_receipt(receipt,'Name\nEmail\nSubmit application')
+    assert not submission_receipt(receipt,receipt)
+    assert not submission_receipt('Thanks for applying to ATOMS.')
+    assert not submission_receipt('If there’s a strong match, we’ll be in touch soon.')
+    assert not submission_receipt(receipt+' Please complete your application.')

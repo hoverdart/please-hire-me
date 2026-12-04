@@ -208,6 +208,9 @@ CONFIRMED=re.compile(
     r"(?:^|[.!?\n])\s*(?:"
     r"thank you for (?:applying\b|submitting (?:your |the |an )?application\b)|"
     r"thanks for applying to join our team at [^.!?\n]{1,100}[.!]\s+we['’]ll be in touch shortly with next steps\b|"
+    # "Thanks for applying to ATOMS. If there's a strong match, we'll be in
+    # touch soon." The follow-up promise is mandatory beside the thanks.
+    r"thanks for applying to [^.!?\n]{1,100}[.!]\s+if there['’]s a (?:strong |good )?(?:match|fit),\s+we['’]ll be in touch\b|"
     r"now that you['’]ve taken the first step by submitting your application,\s+"
     r"(?:our|the) team will carefully review your r[eé]sum[eé] and qualifications\b|"
     r"(?:your |the )?application (?:has been |was )?(?:successfully )?(?:submitted|received)\b|"
