@@ -142,3 +142,58 @@ def finish(store, owned):
     """Close the live session without claiming the remote draft was absent."""
     if owned:
         store.db.execute("UPDATE remote_draft_steps SET state='unknown',updated=? WHERE id=? AND step='ashby:attempt' AND state='intent'",(now(),owned))
+
+
+def close(store, owned, *, final_dispatched):
+    """End a live session's fence.
+
+    The applicant decided (2026-12-04) that guest-draft field saves alone do not
+    block a fresh application: an Ashby application exists only once its final
+    request is sent. A session that never released that request ends released;
+    one that did stays unknown and its application record decides the outcome.
+    """
+    if not owned:return
+    if final_dispatched:
+        finish(store,owned);return
+    store.db.execute("UPDATE remote_draft_steps SET state='released',acknowledgement=?,updated=? WHERE id=? AND step='ashby:attempt' AND state='intent'",
+        ('No final application request left this session',now(),owned))
+
+
+SUBMITTED_STATES=('submitting','unknown','awaiting_verification','confirmed')
+
+
+def release_unsubmitted(store, note):
+    """Release fences on postings whose Ashby final request never left.
+
+    Kept fenced: any posting with a live, uncertain or confirmed application
+    record, or any attempt whose final request was transported. Only run while
+    no worker holds the lock, so an 'intent' row cannot belong to a live session.
+    """
+    if not isinstance(note,str) or len(note.strip())<10:raise ValueError('Explain why these drafts are released')
+    rows=store.db.execute("""SELECT d.id,d.job_id,j.url FROM remote_draft_steps d JOIN jobs j ON j.id=d.job_id
+        WHERE d.step LIKE 'ashby:%' AND d.state IN ('intent','unknown')""").fetchall()
+    postings={}
+    for row in rows:
+        identity=application_identity(row['url'])
+        postings.setdefault(identity[2] if identity[0]=='ashby' else row['job_id'],[]).append(row)
+    # Aliases of the same Ashby posting share one decision.
+    aliases={}
+    for other in store.db.execute("SELECT id,url FROM jobs WHERE url LIKE 'https://jobs.ashbyhq.com/%'"):
+        identity=application_identity(other['url'])
+        if identity[0]=='ashby' and identity[2] in postings:aliases.setdefault(identity[2],set()).add(other['id'])
+    released=[];kept=[]
+    with store.transaction():
+        for key,group in postings.items():
+            job_ids={row['job_id'] for row in group}|aliases.get(key,set())
+            marks=','.join('?' for _ in job_ids)
+            applied=store.db.execute(f"SELECT 1 FROM application_records WHERE job_id IN ({marks}) AND state IN {SUBMITTED_STATES} LIMIT 1",tuple(job_ids)).fetchone()
+            sent=store.db.execute(f"""SELECT 1 FROM events WHERE kind IN ('ashby_submission_write','ashby_submission_response')
+                AND subject IN (SELECT id FROM application_records WHERE job_id IN ({marks})) LIMIT 1""",tuple(job_ids)).fetchone()
+            if applied or sent:
+                kept.append(key);continue
+            for row in group:
+                store.db.execute("UPDATE remote_draft_steps SET state='released',acknowledgement=?,updated=? WHERE id=?",(note.strip()[:300],now(),row['id']))
+            store.db.execute(f"DELETE FROM job_holds WHERE job_id IN ({marks}) AND reason IN ('ashby_draft_uncertain','ashby_draft_save_failed')",tuple(job_ids))
+            store.event('ashby_draft_released',sorted(job_ids)[0],{'posting':key,'jobs':sorted(job_ids),'steps':[row['id'] for row in group]})
+            released.append(key)
+    return {'released':len(released),'kept':len(kept)}

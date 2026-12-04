@@ -98,6 +98,7 @@ def main(argv=None):
     sub.add_parser('status')
     sub.add_parser('pause');sub.add_parser('resume')
     sub.add_parser('recover',help='Recover interrupted worker records and remain paused')
+    p=sub.add_parser('release-ashby-drafts',help='Release Ashby guest-draft fences on postings whose final request never left');p.add_argument('--note',required=True)
     p=sub.add_parser('reconcile-attempts',help='Audit retained unknown outcomes without retrying applications')
     p.add_argument('--ats',action='append',choices=['lever','ashby','greenhouse','workday','other'])
     p.add_argument('--scan-mail',action='store_true');p.add_argument('--output',type=Path)
@@ -397,6 +398,10 @@ def main(argv=None):
             print(json.dumps({'blocked_companies':companies}))
         elif args.command=='status':
             print(json.dumps({'missing_setup':store.missing_setup(),'settings':store.settings(),'runs':store.snapshot(include_packages=False)['runs']},indent=2))
+        elif args.command=='release-ashby-drafts':
+            from .ashby_guard import release_unsubmitted
+            with worker_lock(store.root),worker_lock(store.root,'browser'):
+                print(json.dumps(release_unsubmitted(store,args.note)))
         elif args.command=='recover':
             from .recovery import recover_interrupted
             print(recover_interrupted(store)['message'])

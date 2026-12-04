@@ -1623,10 +1623,12 @@ class Browser:
             raise
         finally:
             if self.ashby_draft_fence:
-                from .ashby_guard import finish
+                from .ashby_guard import close
+                grant=self.ashby_submission
+                dispatched=bool(grant and (grant.used or grant.request_signature is not None or grant.response_seen))
                 # A failed close leaves the durable intent for recovery. It
                 # must not replace a confirmed outcome or the original error.
-                with contextlib.suppress(Exception):finish(self.store,self.ashby_draft_fence)
+                with contextlib.suppress(Exception):close(self.store,self.ashby_draft_fence,final_dispatched=dispatched)
 
     def _apply(self,job,live=True):
         self.navigation_visited=set()

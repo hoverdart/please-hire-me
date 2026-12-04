@@ -114,21 +114,27 @@ def test_recovery_does_not_overwrite_archived_outcome(store,ashby_job,package):
     assert store.db.execute('SELECT state FROM archived_applications WHERE id=?',(aid,)).fetchone()[0]=='unknown'
 
 
+@pytest.mark.parametrize('dispatched',[False,True])
 @pytest.mark.parametrize('fails',[False,True])
-def test_normal_attempt_exit_closes_only_own_intent_without_claiming_success(store,ashby_job,monkeypatch,fails):
+def test_normal_attempt_exit_closes_only_own_intent_without_claiming_success(store,ashby_job,monkeypatch,fails,dispatched):
     b=browser(store,ashby_job)
     def run(job,live):
         b.ashby_draft_fence=begin(store,job,{},request(),{})
+        # Only a transported final request keeps the posting fenced; saved
+        # guest-draft fields alone never create an application (2026-12-04).
+        b.ashby_submission=SimpleNamespace(used=dispatched,request_signature=None,response_seen=False)
         if fails:raise Blocked('upload_verification_failed')
         return 'confirmed'
     monkeypatch.setattr(b,'_apply',run)
     if fails:
         with pytest.raises(Blocked):b.apply(ashby_job)
     else:assert b.apply(ashby_job)=='confirmed'
-    assert store.db.execute('SELECT state FROM remote_draft_steps').fetchone()[0]=='unknown'
+    assert store.db.execute('SELECT state FROM remote_draft_steps').fetchone()[0]==('unknown' if dispatched else 'released')
     from hireme.recovery import worker_status
     assert worker_status(store)['unfinished_drafts']==0
-    with pytest.raises(Blocked):check(store,ashby_job['id'])
+    if dispatched:
+        with pytest.raises(Blocked):check(store,ashby_job['id'])
+    else:check(store,ashby_job['id'])
 
 
 def test_failed_fence_close_preserves_result_and_leaves_recoverable_intent(store,ashby_job,monkeypatch):
@@ -137,7 +143,7 @@ def test_failed_fence_close_preserves_result_and_leaves_recoverable_intent(store
         b.ashby_draft_fence=begin(store,job,{},request(),{})
         return 'confirmed'
     monkeypatch.setattr(b,'_apply',run)
-    monkeypatch.setattr('hireme.ashby_guard.finish',lambda *args: (_ for _ in ()).throw(sqlite3.OperationalError('busy')))
+    monkeypatch.setattr('hireme.ashby_guard.close',lambda *args,**kwargs: (_ for _ in ()).throw(sqlite3.OperationalError('busy')))
     assert b.apply(ashby_job)=='confirmed'
     assert store.db.execute('SELECT state FROM remote_draft_steps').fetchone()[0]=='intent'
 
@@ -169,3 +175,28 @@ def test_ashby_reviewed_reads_and_passive_recaptcha_remain_available(store,monke
     b._route(r)
     assert actions==['continue']
     assert not store.db.execute('SELECT 1 FROM remote_draft_steps').fetchone()
+
+
+def test_release_frees_only_postings_whose_final_request_never_left(store,job,package):
+    from hireme.ashby_guard import finish,release_unsubmitted,uncertain
+    from hireme.job_holds import hold,ready
+    def posting(n,alias=False):
+        req=f'{n}1111111-1111-4111-8111-111111111111'
+        url=f'https://jobs.ashbyhq.com/acme/{req}'+('/application?embed=true' if alias else '')
+        titles={'2':'Software Engineer Intern Summer 2027','3':'Machine Learning Engineer Intern Summer 2027','4':'Research Engineer Intern Summer 2027'}
+        value={**job,'id':digest(url),'url':url,'host':'jobs.ashbyhq.com','title':titles[str(n)],'company':'Acme '+str(n)}
+        store.upsert_job(value);return value
+    drafted,alias,applied,sent=posting(2),posting(2,alias=True),posting(3),posting(4)
+    for item in (drafted,applied,sent):
+        finish(store,begin(store,item,{},request(),{}))
+    hold(store,drafted,'ashby_draft_uncertain');hold(store,alias,'ashby_draft_save_failed')
+    aid=store.prepare(applied,{**package,'job_id':applied['id'],'url':applied['url']});store.begin_submit(aid);store.finish(aid,'confirmed')
+    other=store.prepare(sent,{**package,'job_id':sent['id'],'url':sent['url']});store.begin_submit(other);store.finish(other,'not_submitted')
+    store.event('ashby_submission_write',other,{'operation':'ApiSubmitSingleApplicationFormAction'})
+    with pytest.raises(ValueError):release_unsubmitted(store,'short')
+    assert release_unsubmitted(store,'Applicant: saved guest drafts never block a fresh application')=={'released':1,'kept':2}
+    assert not uncertain(store,drafted['id']) and not uncertain(store,alias['id'])
+    assert ready(store,drafted) and ready(store,alias)
+    assert uncertain(store,applied['id']) and uncertain(store,sent['id'])
+    event=store.db.execute("SELECT detail FROM events WHERE kind='ashby_draft_released'").fetchone()
+    assert sorted(__import__('json').loads(event[0])['jobs'])==sorted([drafted['id'],alias['id']])
