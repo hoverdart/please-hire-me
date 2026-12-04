@@ -188,3 +188,30 @@ def test_email_verification_is_pending_and_never_retried(store,job,package):
     with pytest.raises(Blocked):store.prepare(job,package)
     store.reconcile(aid,False,'Portal verification challenge expired before final submission')
     with pytest.raises(Blocked):store.prepare(job,package)
+
+
+def test_fresh_retry_only_for_ashby_attempts_whose_final_request_never_left(store,job,package):
+    from hireme.retry_authorization import check_package,safe_state
+    from hireme.util import Blocked,digest
+    url='https://jobs.ashbyhq.com/acme/21111111-1111-4111-8111-111111111111'
+    ashby={**job,'id':digest(url),'url':url,'host':'jobs.ashbyhq.com'};store.upsert_job(ashby)
+    bound={**package,'job_id':ashby['id'],'url':url}
+    aid=store.prepare(ashby,bound);store.begin_submit(aid);store.finish(aid,'not_submitted','No final request was dispatched')
+    with pytest.raises(ValueError):store.retry_fresh(aid,'short')
+    lever=store.prepare(job,package);store.begin_submit(lever);store.finish(lever,'not_submitted','Closed')
+    with pytest.raises(ValueError,match='limited to Ashby'):store.retry_fresh(lever,'Applicant asked to try again')
+    assert store.retry_fresh(aid,'Applicant asked to try again')==ashby['id']
+    assert safe_state(store,ashby['id'])
+    # A freshly prepared package need not match the stale one.
+    check_package(store,ashby,{**bound,'fresh':'answers'})
+    assert store.prepare(ashby,bound)
+
+
+def test_fresh_retry_refuses_an_attempt_whose_final_request_left(store,job,package):
+    from hireme.util import digest
+    url='https://jobs.ashbyhq.com/acme/31111111-1111-4111-8111-111111111111'
+    ashby={**job,'id':digest(url),'url':url,'host':'jobs.ashbyhq.com'};store.upsert_job(ashby)
+    aid=store.prepare(ashby,{**package,'job_id':ashby['id'],'url':url});store.begin_submit(aid)
+    store.event('ashby_submission_write',aid,{'operation':'ApiSubmitSingleApplicationFormAction'})
+    store.finish(aid,'not_submitted','Rejected')
+    with pytest.raises(ValueError,match='final request left'):store.retry_fresh(aid,'Applicant asked to try again')
