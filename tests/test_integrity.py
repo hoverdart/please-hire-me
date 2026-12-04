@@ -215,3 +215,48 @@ def test_fresh_retry_refuses_an_attempt_whose_final_request_left(store,job,packa
     store.event('ashby_submission_write',aid,{'operation':'ApiSubmitSingleApplicationFormAction'})
     store.finish(aid,'not_submitted','Rejected')
     with pytest.raises(ValueError,match='final request left'):store.retry_fresh(aid,'Applicant asked to try again')
+
+
+def _ashby_attempt(store,job,package,n,outcome='not_submitted'):
+    from hireme.util import digest
+    url=f'https://jobs.ashbyhq.com/acme/{n}1111111-1111-4111-8111-111111111111'
+    ashby={**job,'id':digest(url),'url':url,'host':'jobs.ashbyhq.com'};store.upsert_job(ashby)
+    aid=store.prepare(ashby,{**package,'job_id':ashby['id'],'url':url});store.begin_submit(aid)
+    return ashby,aid
+
+
+def test_undispatched_ashby_attempts_retry_automatically_up_to_the_cap(store,job,package):
+    ashby,aid=_ashby_attempt(store,job,package,4)
+    store.event('native_submission_not_dispatched',aid,{'platform':'ashby'})
+    store.finish(aid,'not_submitted','No final Ashby application request was dispatched.')
+    assert store.retry_undispatched_ashby()==[ashby['id']]
+    assert not store.db.execute('SELECT 1 FROM applications WHERE id=?',(aid,)).fetchone()
+    for _ in range(2):
+        again=store.prepare(ashby,{**package,'job_id':ashby['id'],'url':ashby['url']});store.begin_submit(again)
+        store.event('native_submission_not_dispatched',again,{'platform':'ashby'})
+        store.finish(again,'not_submitted','No final Ashby application request was dispatched.')
+        retried=store.retry_undispatched_ashby()
+    # Two automatic retries per posting; the third stall waits for the applicant.
+    assert retried==[] and store.db.execute('SELECT state FROM applications WHERE id=?',(again,)).fetchone()[0]=='not_submitted'
+
+
+def test_transported_or_unproven_attempts_never_retry_automatically(store,job,package):
+    sent,aid=_ashby_attempt(store,job,package,5)
+    store.event('native_submission_not_dispatched',aid,{'platform':'ashby'})
+    store.event('ashby_submission_write',aid,{'operation':'ApiSubmitSingleApplicationFormAction'})
+    store.finish(aid,'not_submitted','Rejected')
+    other,plain=_ashby_attempt(store,{**job,'title':'Machine Learning Engineer Intern Summer 2027','company':'Other'},package,6)
+    store.finish(plain,'not_submitted','Spam rejection')
+    assert store.retry_undispatched_ashby()==[]
+
+
+def test_stale_exact_retry_approval_becomes_a_fresh_retry(store,job,package):
+    from hireme.retry_authorization import check_package
+    from hireme.util import Blocked
+    ashby,aid=_ashby_attempt(store,job,package,7)
+    store.finish(aid,'not_submitted','No final request was dispatched')
+    bound={**package,'job_id':ashby['id'],'url':ashby['url']}
+    store.retry_not_submitted(aid,'Applicant asked to try again')
+    with pytest.raises(Blocked):check_package(store,ashby,{**bound,'changed':'answers'})
+    assert store.retry_fresh(aid,'Stored package is stale; prepare a fresh one')==ashby['id']
+    check_package(store,ashby,{**bound,'changed':'answers'})
