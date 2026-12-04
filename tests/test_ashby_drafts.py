@@ -468,7 +468,7 @@ def test_human_wait_observes_sent_request_with_lingering_frame_without_restartin
 
 
 @pytest.mark.parametrize('surveys',[False,True])
-@pytest.mark.parametrize('mode',['complete','lingering_frame','bad_ack','changed_payload','changed_field','timeout','pause'])
+@pytest.mark.parametrize('mode',['complete','lingering_frame','bad_ack','changed_payload','changed_field','timeout','pause','stall'])
 def test_browser_human_handoff_preserves_one_intent_and_exact_native_submission(store,monkeypatch,surveys,mode):
     monkeypatch.setattr('hireme.browser.public_host',lambda host:True)
     # Keep the official board read local; a live API call made this test
@@ -506,6 +506,7 @@ for(const el of document.querySelectorAll('input:not([type=file])'))el.addEventL
 window.fixtureLastSave=fetch(endpoint,{method:'POST',body:JSON.stringify({operationName:'ApiSetFormValue',query,variables:{organizationHostedJobsPageName:'acme',formRenderIdentifier:'''+json.dumps(RENDER)+''',formDefinitionIdentifier:'''+json.dumps(DEFINITION)+''',path:el.id,value:el.value}})}).catch(()=>{});
 });
 document.querySelector('form').onsubmit=e=>{e.preventDefault();document.documentElement.dataset.fixtureClicks=(Number(document.documentElement.dataset.fixtureClicks||0))+1;
+if('''+json.dumps(mode)+'''==='stall')return;
 const frame=document.createElement('iframe');frame.id='fixture-challenge';frame.src='https://www.google.com/recaptcha/api2/bframe';frame.style='width:300px;height:100px';document.body.append(frame);};
 document.addEventListener('fixture-human-completed',async ()=>{const mode=document.documentElement.dataset.fixtureMode;
 if(mode==='changed_field'){const input=document.getElementById('_systemfield_email');input.value='unapproved@candidate.invalid';input.dispatchEvent(new Event('input'));await window.fixtureLastSave;}
@@ -524,6 +525,8 @@ const frame=document.getElementById('fixture-challenge');document.body.innerHTML
         # Only the explicit timeout case tests the one-second deadline; other
         # cases must reach their intended payload/acknowledgement checks.
         store.update_settings({'headless':False,'human_verification_wait_seconds':1 if mode=='timeout' else 10})
+        # A hidden challenge leaves the click waiting without a visible prompt.
+        if mode=='stall':monkeypatch.setattr('hireme.browser.ASHBY_OUTCOME_SECONDS',2)
         if not headed:b.visible=True
         assert b.visible
         actual_event=store.event
@@ -556,16 +559,16 @@ const frame=document.getElementById('fixture-challenge');document.body.innerHTML
         b.page.route('**/*',serve)
         if mode in {'complete','lingering_frame'}:assert b.apply(job)=='confirmed'
         elif mode=='bad_ack':assert b.apply(job)=='unknown'
-        elif mode=='timeout':assert b.apply(job)=='not_submitted'
+        elif mode in {'timeout','stall'}:assert b.apply(job)=='not_submitted'
         else:
             with pytest.raises(Blocked):b.apply(job)
-        assert clicks==[1]
+        assert clicks==([] if mode=='stall' else [1])
     assert writes==([final_payload] if mode in {'complete','lingering_frame','bad_ack'} else [])
     if mode=='bad_ack':
         assert b.ashby_submission.used and not b.ashby_submission.acknowledged
         responses=store.db.execute("SELECT detail FROM events WHERE kind='ashby_submission_response'").fetchall()
         assert len(responses)==1 and json.loads(responses[0][0])['acknowledged'] is False
-    expected={'complete':'confirmed','lingering_frame':'confirmed','timeout':'not_submitted'}.get(mode,'unknown')
+    expected={'complete':'confirmed','lingering_frame':'confirmed','timeout':'not_submitted','stall':'not_submitted'}.get(mode,'unknown')
     assert store.db.execute('SELECT state FROM applications').fetchone()[0]==expected
     assert store.db.execute("SELECT COUNT(*) FROM events WHERE kind='submit_intent'").fetchone()[0]==1
     from hireme.application_evidence import snapshot
@@ -575,9 +578,13 @@ const frame=document.getElementById('fixture-challenge');document.body.innerHTML
         assert any(event['kind']=='submission_receipt_verified' for event in evidence['evidence']['events'])
     else:
         assert not store.db.execute("SELECT 1 FROM events WHERE kind='submission_receipt_verified' AND subject=?",(b.aid,)).fetchone()
-    if mode=='timeout':
+    if mode in {'timeout','stall'}:
         assert evidence['verification_method']=='closed_native_grant'
         assert not store.db.execute('SELECT 1 FROM retry_authorizations').fetchone()
+        assert b.ashby_submission.write_deadline==0
+    if mode=='stall':
+        state=json.loads(store.db.execute("SELECT detail FROM events WHERE kind='final_control_state'").fetchone()[0])
+        assert state['challenge_frame']=='absent' and state['visible_browser'] is True
 
 
 def composite_definition(**changes):

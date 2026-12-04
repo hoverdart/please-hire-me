@@ -11,7 +11,7 @@ git clone https://github.com/hoverdart/please-hire-me.git
 cd ~/please-hire-me
 ```
 
-Check out the branch or revision you intend to run before installing. Use `HIREME_PI=1 ./setup.sh` for a fresh applicant workspace. Setup selects system Chromium, headless application browsing and two discovery workers. Complete the applicant checklist, connect your selected model provider on the Pi, and finish paused.
+Check out the branch or revision you intend to run before installing. Use `HIREME_PI=1 ./setup.sh` for a fresh applicant workspace. Setup selects system Chromium, two discovery workers and a visible application browser on the Pi desktop. Keep the desktop session signed in (the default autologin): employer reCAPTCHA challenges the headless browser on Ashby's final submit, which leaves the click waiting for a person. Without a desktop display the worker falls back to headless browsing. Complete the applicant checklist, connect your selected model provider on the Pi, and finish paused.
 
 ### Move an existing workspace
 

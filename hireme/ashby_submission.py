@@ -62,7 +62,8 @@ class AshbySubmission:
     def __init__(self,draft,application_id,attribution=None):
         self.draft=draft;self.store=draft.store;self.aid=application_id;self.used=False
         self.acknowledged=False;self.failed=False;self.response_seen=False;self.request_signature=None
-        self.write_deadline=time.monotonic()+45
+        # Covers the client's reCAPTCHA and device check before it sends.
+        self.write_deadline=time.monotonic()+90
         self.denial={}
         if not draft.identity or not draft.complete:
             raise Blocked('ashby_submission_unsupported','The approved employer draft is not acknowledged')

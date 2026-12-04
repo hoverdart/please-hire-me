@@ -137,7 +137,7 @@ def install(store, repo, directory=None, enable=False, *, dashboard=True):
 
 
 def configure(store):
-    store.update_settings({'live_enabled':False,'browser_channel':'system-chromium','headless':True,
+    store.update_settings({'live_enabled':False,'browser_channel':'system-chromium','headless':False,
                            'human_verification_wait_seconds':0,'human_verification_handoff':False,
                            'discovery_workers':2,'deployment':'pi'})
     return {'paused':True,'browser':'system-chromium','discovery_workers':2}

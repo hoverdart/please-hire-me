@@ -294,6 +294,18 @@ def _prefilled(field):
 LOGIN=re.compile(r"sign in to (?:apply|continue)|log in to (?:apply|continue)|create (?:an |your )account|verify your (?:email|identity)|enter (?:the |your )?(?:verification|one.time|security) code",re.I)
 
 
+def display_available():
+    """Whether a visible browser window can open on this machine."""
+    import os,sys
+    if not sys.platform.startswith('linux'):return True
+    return bool(os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'))
+
+
+# Ashby's client awaits reCAPTCHA and its device check before sending the
+# final request; on the Pi that alone took about 17 seconds.
+ASHBY_OUTCOME_SECONDS=90
+
+
 class Browser:
     def __init__(self,store,test_url=None):
         self.store=store; self.test_url=test_url; self.context=None; self.playwright=None
@@ -318,6 +330,10 @@ class Browser:
         s=self.store.settings(); profile=getattr(self,'profile_directory',None) or private_dir(self.store.root/"browser")
         kwargs={"headless":s["headless"],"accept_downloads":False,"service_workers":"block"}
         if getattr(self,'interactive',False) or getattr(self,'session_check',False):kwargs['headless']=False
+        if not kwargs['headless'] and not display_available():
+            # A Pi without its desktop session cannot show a window. Browse in
+            # the background instead of failing every attempt at launch.
+            kwargs['headless']=True
         self.visible=not kwargs['headless']
         if s["browser_channel"]=="chrome": kwargs["channel"]="chrome"
         elif s["browser_channel"]=="system-chromium":
@@ -903,6 +919,12 @@ class Browser:
                 with contextlib.suppress(Exception):
                     detail['recaptcha']=self.page.evaluate('''()=>{const r=window.grecaptcha&&window.grecaptcha.enterprise;
                         return !r?'absent':typeof r.render==='function'?'loaded':'stub'}''',isolated_context=False)
+                # A challenge frame stays hidden until its image loads; the
+                # click then waits on a person without a visible prompt.
+                with contextlib.suppress(Exception):
+                    frames=self.page.locator('iframe[src*="bframe"]').evaluate_all(form_interaction.VISIBLE_EACH)
+                    detail['challenge_frame']=('absent' if not frames else 'visible' if any(frames) else 'hidden')
+                detail['visible_browser']=bool(self.visible)
                 self.store.event('final_control_state',self.aid,detail)
         with contextlib.suppress(Exception):
             submit.scroll_into_view_if_needed(timeout=3000)
@@ -971,7 +993,7 @@ class Browser:
     def _wait_submission_outcome(self,job,accept_verification=True):
         from patchright.sync_api import Error as BrowserError
         # ATS processing routinely exceeds one second, especially on the Pi.
-        deadline=time.monotonic()+45
+        deadline=time.monotonic()+(ASHBY_OUTCOME_SECONDS if self.ashby_submission else 45)
         human_deadline=None;challenge_reason=None;phase=None;result='interrupted';handoff=None
         def announce(value,seconds):
             self.store.event('human_verification',self.aid,{'phase':value,'job_id':job['id'],
@@ -1092,10 +1114,12 @@ class Browser:
         self.store.event('native_submission_not_dispatched',self.aid,{'platform':'lever'})
         return True
 
-    def _close_undispatched_submit(self, job, *, ashby_captcha=False):
+    def _close_undispatched_submit(self, job, *, close_ashby=False):
         if self._close_undispatched_lever_submit():
             return 'Lever'
-        if not ashby_captcha:
+        # Callers opt in once the outcome wait has ended: after a CAPTCHA, or
+        # when the full wait passed without the client's final request.
+        if not close_ashby:
             return None
         from .ashby_submission import AshbySubmission
         grant=self.ashby_submission
@@ -2007,7 +2031,9 @@ class Browser:
                     self._record_submit_control(submit)
                 if outcome=='unknown':
                     self._record_receipt_check(text);self._record_post_submit_network()
-                if outcome=='unknown' and (closed_platform:=self._close_undispatched_submit(job)):
+                # Ashby's final request leaves only through its one grant, so an
+                # unused grant closed here proves the click sent nothing.
+                if outcome=='unknown' and (closed_platform:=self._close_undispatched_submit(job,close_ashby=True)):
                     outcome='not_submitted';text=f'No final {closed_platform} application request was dispatched. The submission grant was closed.'
                 # Employer errors/receipts often appear below a long posting.
                 evidence=text if outcome=='awaiting_verification' or len(text)<=4000 else text[:2000]+'\n…\n'+text[-2000:]
@@ -2030,7 +2056,7 @@ class Browser:
                 if outcome and outcome[0]=='submitting':
                     # Persist uncertainty before attempting optional evidence:
                     # a dead page or failed capture must never lose the intent.
-                    undispatched=self._close_undispatched_submit(job,ashby_captcha=reason=='captcha_blocked')
+                    undispatched=self._close_undispatched_submit(job,close_ashby=reason=='captcha_blocked')
                     self.store.finish(self.aid,'not_submitted' if undispatched else 'unknown',
                         f'No final {undispatched} application request was dispatched. The submission grant was closed.' if undispatched
                         else f'{type(e).__name__}'+(f' ({reason})' if reason else '')+': outcome requires verification')

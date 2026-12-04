@@ -174,7 +174,7 @@ def test_ashby_closes_only_the_current_undispatched_grant(store,job,change):
     grant.write_deadline=100
     browser.ashby_submission=grant
     assert browser._close_undispatched_submit(job) is None
-    result=browser._close_undispatched_submit(job,ashby_captcha=True)
+    result=browser._close_undispatched_submit(job,close_ashby=True)
     event=store.db.execute("SELECT detail FROM events WHERE kind='native_submission_not_dispatched'").fetchone()
     if change is None:
         assert result=='Ashby' and grant.write_deadline==0
