@@ -27,6 +27,8 @@ CODE_PROMPT = re.compile(
     r"|(?:a |your )?(?:verification |security )code (?:was|has been) sent)\b", re.I)
 VISIBLE = """nodes => nodes.some(e => e.checkVisibility({opacityProperty:true, visibilityProperty:true})
     && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0)"""
+VISIBLE_EACH = """nodes => nodes.map(e => e.checkVisibility({opacityProperty:true, visibilityProperty:true})
+    && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0)"""
 
 
 def pace(browser):

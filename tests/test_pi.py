@@ -25,7 +25,7 @@ def test_pi_configuration_preserves_identity_and_limits_and_pauses(store):
     store.update_settings({'headless':False,'human_verification_wait_seconds':60,'human_verification_handoff':True})
     configure(store)
     assert store.facts()==facts and store.settings()['max_per_day']==limit
-    assert not store.settings()['live_enabled'] and store.settings()['headless']
+    assert not store.settings()['live_enabled'] and not store.settings()['headless']
     assert store.settings()['browser_channel']=='system-chromium'
     assert not store.settings()['human_verification_handoff']
     assert store.settings()['human_verification_wait_seconds']==0
@@ -120,3 +120,14 @@ def test_dashboard_reopen_runtime_works_outside_the_checkout(tmp_path):
     unrelated=tmp_path/'unrelated';unrelated.mkdir()
     result=subprocess.run(command,cwd=unrelated,capture_output=True,text=True,timeout=15,check=True)
     assert '--data-dir' in result.stdout and not root.exists()
+
+
+def test_visible_browser_falls_back_to_background_without_a_desktop(monkeypatch):
+    from hireme.browser import display_available
+    monkeypatch.setattr('sys.platform','linux')
+    monkeypatch.delenv('DISPLAY',raising=False);monkeypatch.delenv('WAYLAND_DISPLAY',raising=False)
+    assert not display_available()
+    monkeypatch.setenv('WAYLAND_DISPLAY','wayland-0')
+    assert display_available()
+    monkeypatch.setattr('sys.platform','darwin');monkeypatch.delenv('WAYLAND_DISPLAY')
+    assert display_available()
