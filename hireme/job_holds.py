@@ -145,6 +145,11 @@ def dependency(store, job, kind, reason=None, *, legacy_information=False, infor
     if reason=='company_uncertain':
         return digest({'scope':store.settings()['uncertain_application_scope'],
                        'history':[(r['id'],r['state'],sorted(r['company_keys'])) for r in store.application_history(store.settings(),('submitting','unknown'))]})
+    if reason=='company_verification_pending':
+        # Released once the company's pending verification is reconciled; the
+        # posting itself did not change.
+        return digest({'verification':[(r['id'],r['state'],sorted(r['company_keys']))
+                       for r in store.application_history(store.settings(),('awaiting_verification',))]})
     if kind=='information' and not legacy_information:return information_dependency(store,job,reason,information_fields)
     if kind=='mail':
         from .prior_applications import matches

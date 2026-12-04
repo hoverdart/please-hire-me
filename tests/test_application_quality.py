@@ -347,3 +347,12 @@ def test_interrupted_ui_write_without_a_hold_is_escalated_before_fit_exclusion(s
     result=cycle(store,Path.cwd(),discover=False,live=False,limit=0)
     assert result['attempts']==0
     assert store.db.execute('SELECT reason FROM job_holds').fetchone()[0]=='browser_draft_uncertain'
+
+
+def test_company_verification_hold_releases_once_the_verification_is_reconciled(store,job,package):
+    aid=store.prepare(job,package);store.begin_submit(aid);store.finish(aid,'awaiting_verification')
+    other={**job,'id':digest('other-role'),'url':job['url']+'-other'}
+    store.upsert_job(other);hold(store,other,'company_verification_pending')
+    assert not ready(store,other)
+    store.reconcile(aid,False,'Synthetic: no thank-you email arrived for this attempt')
+    assert ready(store,other)
