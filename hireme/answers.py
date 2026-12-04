@@ -10,7 +10,7 @@ from .field_context import (APPLICANT_VIDEO_LINK, DESIRED_TOTAL_COMPENSATION, EM
 from .answer_context import GENERIC_WORK_COUNTRY, employment_country_question, work_country_location, us_city_location
 
 # Bump when deterministic resolution changes so unattempted holds can recheck.
-AUTOMATIC_ANSWER_VERSION=48
+AUTOMATIC_ANSWER_VERSION=49
 PRIMARY_WORK_LOCATION = re.compile(r'where will you primarily be working from if hired[? *]*', re.I)
 INDUSTRY_YEARS_QUESTION = re.compile(r'how many years of industry experience do you have[? *]*', re.I)
 WRITING_SOURCE_VERSION = 4
@@ -24,6 +24,11 @@ RULES = [
     (r"^(legal )?first name\*?$", "first_name"), (r"^(legal )?last name\*?$", "last_name"),
     (r"^preferred (first )?name\*?$", "preferred_name"),
     (r"^e-?mail( address)?\*?$", "email"), (r"^(?:phone|mobile(?: phone)?)(?: number)?\*?$", "phone"),
+    (r"^(?:please )?(?:provide|enter|share) your (?:mobile |cell )?(?:phone|telephone)(?: number)?\.?\*?$", "phone"),
+    (r"^what is your (?:expected |anticipated )?graduation (?:date|month and year)\??\*?$", "graduation"),
+    (r"^(?:are you )?requesting (?:visa )?sponsorship\??\*?$", "needs_sponsorship"),
+    (r"^city where you (?:currently )?(?:live|reside)\*?$", "city"),
+    (r"^when can you start (?:the |this |your )?internship\??\*?$", "internship_start"),
     (r"^(current |your )?location( \(city\))?\*?$", "location"), (r"^city\*?$", "city"),
     (r"^(?:full )?(?:legal )?name in (?:your )?native language( \(if applicable\))?\*?$", "native_name"),
     (r"^state\*?$", "state"), (r"^(zip|zip code|postal code)\*?$", "postal_code"),
@@ -257,6 +262,29 @@ def category(label):
     return None
 
 
+RESTATED_KEYS={'worked_outside_resume':{'No'}}
+
+
+def _restated_choice(key, value, options, context=None):
+    """Map Yes/No onto one "Yes - …"/"No - …" choice that only restates it.
+
+    "No - I have never worked at RV Tech, Rivian, or as a VW Group Partner"
+    restates No. A choice adding a qualification ("No, but …") or a second
+    choice with the same lead word stays unanswered.
+    """
+    if value not in RESTATED_KEYS.get(key,()):return []
+    lead=lambda option:re.match(r'\s*'+value+r'\s*(?:[-–—:,.]\s*|\(\s*)(.+)$',option,re.I)
+    led=[(option,lead(option)[1]) for option in options if lead(option)]
+    if len(led)!=sum(1 for option in options if re.match(r'\s*'+value+r'\b',option,re.I)):return []
+    qualified=re.compile(r'\b(?:but|however|although|except|unless|only if|pending)\b',re.I)
+    if value=='No':
+        led=[(option,rest) for option,rest in led if re.search(r"\b(?:not|never|no|n['’]t)\b",rest,re.I) and not qualified.search(rest)]
+    else:
+        led=[(option,rest) for option,rest in led if not qualified.search(rest) and not re.search(r"\b(?:not|never)\b",rest,re.I)]
+    if len(led)==1:return [led[0][0]]
+    return []
+
+
 def _option_value(key, value, options, context=None):
     if key=='fulltime_start' and re.fullmatch(r'\d{4}-\d{2}-\d{2}',value):
         return _option_value('graduation',value[:7],options,context)
@@ -409,6 +437,9 @@ def _option_value(key, value, options, context=None):
                 if statement and (not statement[1] or statement[1].casefold() in {'here','this company','us'}
                                   or company and normal(statement[1])==company or names_employer(statement[1])):matches.append(option)
     else:matches=[x for x in options if normalize(x) in allowed]
+    # Only for questions whose choices restate one fact; elsewhere the rest of
+    # a choice can change its meaning ("Yes - I consent to marketing messages").
+    if not matches and key in RESTATED_KEYS:matches=_restated_choice(key,value,options,context)
     if not matches and key in {'school','major','degree'}:matches=[x for x in options if normalize(x)=='other']
     if len(matches)>1 and key in {'school','degree'} and len(set(matches))==len(matches):
         # The allowlist above establishes the same fact for every candidate.
@@ -1245,6 +1276,13 @@ def _work_status_answer(store, field, key, context):
         if value=='Yes' and (citizen or unrestricted and unrestricted['value']=='Yes'):
             if citizen and unrestricted and unrestricted['value']=='No':raise Blocked('mapping_review','Conflicting unrestricted work-status facts')
             any_employer=[o for o in options if re.fullmatch(r'(?:Yes, I am authorized to work in this country|I am authorized to work in the United States) for any employer\.?',o.strip(),re.I)]
+            if citizen:
+                # "Yes - I have US work authorization as a Citizen or US
+                # Permanent Resident / Green Card Holder" states only the
+                # citizen premise; a declaration-only applicant cannot claim it.
+                any_employer+=[o for o in options if re.fullmatch(
+                    r'Yes\s*[-–—]\s*I have (?:US|U\.S\.) work authorization as a (?:U\.?S\.? )?Citizen'
+                    r'(?: or (?:US |U\.S\. )?Permanent Resident(?:\s*/\s*Green Card Holder)?)?\.?',o.strip(),re.I)]
             if any_employer:
                 matches+=any_employer
                 provenance.update({'citizenship_revision':citizenship['revision']} if citizen else {'unrestricted_authorization_revision':unrestricted['revision']})
