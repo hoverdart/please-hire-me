@@ -624,3 +624,35 @@ def test_mandatory_dates_must_fit_the_confirmed_window(description):
         _check_required_summer_dates(description, facts)
     _check_required_summer_dates(
         'Able to commit to the full 12-week program, June 1st, 2027 - August 23rd, 2027', facts)
+
+
+@pytest.mark.parametrize(('title','description','expected'), [
+    ('Software Engineering Intern', 'Build robotics software with our autonomy team.', True),
+    ('Software Engineering Intern', 'Our Spring Boot services run on Kubernetes; we fall back to queues.', True),
+    ('Software Engineering Intern', 'This is a Fall 2026 internship.', False),
+    ('Software Engineering Intern', 'Join our spring semester cohort.', False),
+    ('Software Engineering Intern', 'Applications open for Summer 2026.', False),
+    ('Software Engineering Intern', 'This year-round internship continues through the school year.', False),
+    ('Software Engineering Co-op', 'Build robotics software.', False),
+    ('Fall Software Engineering Intern', 'Build robotics software.', False),
+    ("Software Engineering Intern '26", 'Build robotics software.', False),
+])
+def test_seasonless_internships_count_only_when_opted_in_and_no_term_is_named(title,description,expected):
+    from hireme.config import DEFAULTS
+    from hireme.policy import listing_scope
+    settings={**DEFAULTS,'seniority':['part-time','summer-internship']}
+    job={'title':title,'description':description,'company':'Acme','location':'San Francisco, CA','source':'fixture'}
+    with pytest.raises(Blocked,match='internship_out_of_scope'):listing_scope(job,settings)
+    if expected:
+        assert listing_scope(job,{**settings,'seasonless_internships':True})==('internship',True)
+    else:
+        with pytest.raises(Blocked,match='internship_out_of_scope'):
+            listing_scope(job,{**settings,'seasonless_internships':True})
+
+
+def test_seasonless_preference_changes_the_scope_hold_dependency(store,job):
+    from hireme.job_holds import dependency
+    store.upsert_job(job)
+    before=dependency(store,job,'eligibility','internship_out_of_scope')
+    store.update_settings({'seasonless_internships':True})
+    assert dependency(store,job,'eligibility','internship_out_of_scope')!=before

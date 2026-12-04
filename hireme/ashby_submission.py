@@ -52,7 +52,7 @@ def preflight_metadata(draft):
     if notice is not None and (not isinstance(notice,str) or not re.fullmatch(UUID,notice,re.I)):
         raise Blocked('ashby_submission_unsupported','The employer notice identifier is unverified')
     return tuple(renders)
-BOUNDARIES=('live_enabled','onboarding_complete','roles','seniority','locations','summer_2027_locations',
+BOUNDARIES=('live_enabled','onboarding_complete','roles','seniority','seasonless_internships','locations','summer_2027_locations',
             'school_locations','min_annual_usd','min_hourly_usd','max_years_required','min_fit_score',
             'skip_companies','interview_companies','company_aliases','max_per_company','company_cooldown_days',
             'max_per_day','timezone','headless','human_verification_wait_seconds')

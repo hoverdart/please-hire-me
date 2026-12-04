@@ -45,7 +45,7 @@ ELIGIBILITY_INPUTS = {
     'ats_out_of_scope': (set(),{'allowed_application_ats'}),
     'seniority_mismatch': (set(),set()),
     'role_mismatch': (set(),{'roles'}),
-    'internship_out_of_scope': (set(),{'seniority'}),
+    'internship_out_of_scope': (set(),{'seniority','seasonless_internships'}),
     'fulltime_out_of_scope': (set(),{'seniority'}),
     'parttime_out_of_scope': (set(),{'seniority'}),
     'location_mismatch': ({'summer_2027_relocate'},{'locations','summer_2027_locations','school_locations'}),
