@@ -109,3 +109,20 @@ def test_posting_opens_verified_application_without_apply_link_text(monkeypatch,
     url,text=adapter_for(job).navigation(job)
     assert url==data['hostedUrl']+'/apply'
     assert 'Currently pursuing a degree' in text
+
+
+def test_screening_read_adopts_the_employers_title_for_the_same_requisition(monkeypatch):
+    job,data=posting()
+    job={**job,'title':'Software Engineer Intern','location':'Remote'}
+    data={**data,'text':'Software Engineer Intern - 2027 Summer','categories':{'location':'Fulton, MD'}}
+    monkeypatch.setattr('hireme.net.Network.json',lambda *a:data)
+    adapter=LeverPostingAdapter()
+    with pytest.raises(Blocked,match='posting_changed_review'):adapter.navigation(job)
+    official=adapter.public_posting(job)
+    assert official['title']=='Software Engineer Intern - 2027 Summer' and official['location']=='Fulton, MD'
+    assert 'manufacturing software' in official['description'] and official['_employer_posting_read']
+    # The adopted title then matches at apply time.
+    assert adapter.navigation(official)[0]==job['url']
+    with pytest.raises(Blocked,match='posting_changed_review'):
+        monkeypatch.setattr('hireme.net.Network.json',lambda *a:{**data,'hostedUrl':'https://jobs.lever.co/other/'+data['id']})
+        adapter.public_posting(job)
