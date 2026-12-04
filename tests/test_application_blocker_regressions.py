@@ -339,3 +339,38 @@ def test_prior_employment_with_this_employer_listed_among_its_brands(store, job,
         assert resolve(store,job['host'],field,context=context)['value']==expected
     else:
         with pytest.raises(Blocked):resolve(store,job['host'],field,context=context)
+
+
+RIVIAN_WORKED=['Yes - I am a previous intern','Yes - I am a previous full-time employee','Yes - I am a previous contractor',
+               'Yes - I am a previous VW Group Partner','No - I have never worked at RV Tech, Rivian, or as a VW Group Partner']
+WORK_AUTH=['Yes - I have US work authorization as a Citizen or US Permanent Resident / Green Card Holder',
+           'Yes - I have US work authorization via a non-immigrant visa (e.g. F-1, H-1B, L-1, TN)',
+           'No - I am not currently authorized to work in the US']
+
+
+def test_restated_yes_no_choices_map_only_without_qualification():
+    from hireme.answers import _option_value
+    context={'company':'Rivian and Volkswagen Group Technologies','_prior_employers':['Example Labs']}
+    assert _option_value('worked_outside_resume','No',RIVIAN_WORKED,context)==RIVIAN_WORKED[-1]
+    for key,value,options,ctx in [('work_authorized_us','Yes',WORK_AUTH,{}),
+                                  ('worked_outside_resume','No',['No, but I applied before','Yes'],{'company':'Acme'}),
+                                  ('sms','Yes',['Yes - I consent to marketing messages','No - I decline marketing messages'],{})]:
+        with pytest.raises(Blocked):_option_value(key,value,options,ctx)
+
+
+@pytest.mark.parametrize('label,key',[
+    ('Please provide your phone number','phone'),('What is your graduation date?','graduation'),
+    ('Requesting visa sponsorship?','needs_sponsorship'),('City where you currently live','city'),
+    ('When can you start internship?','internship_start')])
+def test_plain_wordings_reach_their_confirmed_facts(label,key):
+    from hireme.answers import field_key
+    assert field_key(label)==key
+
+
+def test_work_authorization_choice_uses_confirmed_citizenship(store,job):
+    field={'label':'Are you currently authorized to work for any employer in the United States?','type':'select','options':WORK_AUTH,'required':True}
+    store.put_facts({'work_authorized_us':'Yes','unrestricted_authorization':'Yes'})
+    with pytest.raises(Blocked):resolve(store,job['host'],field,context=job)
+    store.put_facts({'citizenship':'United States'})
+    answer=resolve(store,job['host'],field,context=job)
+    assert answer['value']==WORK_AUTH[0] and answer['provenance']['citizenship_revision']
