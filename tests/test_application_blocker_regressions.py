@@ -322,3 +322,20 @@ def test_manual_work_stop_quotes_the_employer_ai_restriction():
     assert "please don't use AI" in detail and 'yourself' in detail
     assert 'without AI' in manual_work_detail('In a few sentences without using AI, why Prophet?')
     assert manual_work_detail('Complete this coding challenge.').startswith('The employer asks for a test')
+
+
+@pytest.mark.parametrize('company,label,expected', [
+    ('Rivian and Volkswagen Group Technologies',
+     'Have you ever worked for RV Tech and/or Rivian, in any capacity, including as a contractor/contingent worker, or as an RV Tech VW Group Partner?','No'),
+    ('TTM Technologies','Have you ever worked for TTM? If so, please answer the questions below. If not, continue to the next page.*','No'),
+    ('Amplify','Have you  ever previously been engaged to perform services for Amplify through a staffing agency, as an independent contractor or consultant, or otherwise?','No'),
+    # Another organization named alone is not this employer.
+    ('Rivian and Volkswagen Group Technologies','Have you ever worked for Tesla and/or Lucid?',None),
+])
+def test_prior_employment_with_this_employer_listed_among_its_brands(store, job, company, label, expected):
+    store.put_facts({'worked_outside_resume':'No'})
+    field=option_field(label);context={**job,'company':company}
+    if expected:
+        assert resolve(store,job['host'],field,context=context)['value']==expected
+    else:
+        with pytest.raises(Blocked):resolve(store,job['host'],field,context=context)

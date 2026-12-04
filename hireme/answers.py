@@ -10,7 +10,7 @@ from .field_context import (APPLICANT_VIDEO_LINK, DESIRED_TOTAL_COMPENSATION, EM
 from .answer_context import GENERIC_WORK_COUNTRY, employment_country_question, work_country_location, us_city_location
 
 # Bump when deterministic resolution changes so unattempted holds can recheck.
-AUTOMATIC_ANSWER_VERSION=47
+AUTOMATIC_ANSWER_VERSION=48
 PRIMARY_WORK_LOCATION = re.compile(r'where will you primarily be working from if hired[? *]*', re.I)
 INDUSTRY_YEARS_QUESTION = re.compile(r'how many years of industry experience do you have[? *]*', re.I)
 WRITING_SOURCE_VERSION = 4
@@ -1364,8 +1364,11 @@ def _employer_scope(store,host,label,context,key):
     if named and key=='worked_outside_resume' and not verified_workday:
         targets='|'.join((pattern,re.escape(short) if short else pattern,r'(?:this|your|the) (?:company|organization)',
                           *map(re.escape,brands),*(['us'] if us else [])))
+        # "worked for RV Tech and/or Rivian" names this employer second in a
+        # short list of its own brands.
         direct=(r'\b(?:work(?:ed|ing)?\s+(?:at|for|with)|employ(?:ed|ment)\s+(?:at|by|with)|'
-                r'(?:perform(?:ed|ing)?|provid(?:e|ed|ing))\s+services\s+(?:for|to))\s+(?:'+targets+r')(?![a-z0-9])')
+                r'(?:perform(?:ed|ing)?|provid(?:e|ed|ing))\s+services\s+(?:for|to))\s+'
+                r'(?:[A-Za-z0-9&.\'-]+(?:\s+[A-Za-z0-9&.\'-]+){0,3}\s+(?:and/or|and|or|&)\s+)?(?:'+targets+r')(?![a-z0-9])')
         named=bool(re.search(direct,label,re.I) or re.search(r'\b(?:work(?:ed|ing)?|employed) here\b',label,re.I))
     if named and employer not in prior:
         from .history_import import candidates
