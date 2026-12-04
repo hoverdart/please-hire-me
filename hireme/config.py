@@ -58,6 +58,9 @@ DEFAULTS = {
     "locations": ["San Francisco Bay Area", "New York", "Seattle", "Remote (US)"],
     "roles": ["software", "machine learning", "research", "developer", "technical staff"],
     "seniority": ["internship", "new-grad"],
+    # Count an internship whose title and posting name no term as a summer
+    # placement. A posting naming another term or year is still excluded.
+    "seasonless_internships": False,
     "min_annual_usd": 0,
     "min_hourly_usd": 0,
     "skip_companies": [],
@@ -123,7 +126,7 @@ def validate_settings(changes: dict, current: dict | None = None) -> dict:
         raise ValueError("Worker or submission limit too high")
     if s["target_per_cycle"] > s["max_per_cycle"] or s["target_per_day"] > s["max_per_day"]:
         raise ValueError("Targets exceed ceilings")
-    for key in ("live_enabled", "onboarding_complete", "headless", "tailored_writing", "tailored_resumes", "contextual_preferences", "cover_letters", "gmail_reports", "gmail_verification", "gmail_feedback", "gmail_prior_applications", "employer_accounts", "model_escalation", "remote_drafts"):
+    for key in ("live_enabled", "onboarding_complete", "headless", "tailored_writing", "tailored_resumes", "contextual_preferences", "cover_letters", "gmail_reports", "gmail_verification", "gmail_feedback", "gmail_prior_applications", "employer_accounts", "model_escalation", "remote_drafts", "seasonless_internships"):
         if type(s[key]) is not bool:
             raise ValueError(f"Invalid {key}")
     if s["gmail_code_wait_seconds"]>120:raise ValueError("Gmail verification wait must be at most 120 seconds")

@@ -8,7 +8,7 @@ from .util import Blocked, company_normalizer
 # Bump when eligibility semantics change, independently of form/answer mapping.
 ELIGIBILITY_VERSION = 27
 CITIZENSHIP_VERSION = 3
-SUMMER_SCOPE_VERSION = 14
+SUMMER_SCOPE_VERSION = 15
 LOCATION_POLICY_VERSION = 6
 ROLE_SCOPE_VERSION = 14
 EMPLOYMENT_KIND_VERSION = 1
@@ -621,6 +621,23 @@ def employment_kind(job):
 
 
 SEASONLESS_SOURCES=('ash:','consider:','gh:','lv:','simplify:','portal:','tech-internships:')
+_TITLE_TERM=re.compile(r"\b(?:winter|spring|summer|fall|autumn|co[- ]?op)\b|\b20(?!27\b)\d{2}\b|['’]\d{2}\b",re.I)
+_OTHER_TERM=re.compile(
+    r"\b(?:winter|spring|fall|autumn)\s+(?:of\s+)?(?:20\d{2}|semester|term|quarter|session|internships?|interns?|co[- ]?ops?|cohort|start)\b"
+    r"|\b20\d{2}\s+(?:winter|spring|fall|autumn)\b"
+    r"|\bsummer\s*(?:of\s*)?20(?!27\b)\d{2}\b|\b20(?!27\b)\d{2}\s*summer\b"
+    r"|\b(?:year[- ]round|academic[- ]year|school[- ]year)\s+(?:internship|intern|program|position|role)\b",re.I)
+
+
+def season_unspecified(job):
+    """An internship whose title and posting name no term at all.
+
+    The applicant accepts these as summer placements. Any other named term,
+    another year, a co-op or a school-year program keeps it out of scope.
+    """
+    return not _TITLE_TERM.search(job.get('title','')) and not _OTHER_TERM.search(job.get('description',''))
+
+
 SEASONLESS_IDENTITIES={'job-boards.greenhouse.io','jobs.lever.co'}
 
 
@@ -647,6 +664,9 @@ def listing_scope(job,s,*,metadata=False):
         exact=(identity=='ashby' and job.get('host')=='jobs.ashbyhq.com' or identity in SEASONLESS_IDENTITIES
                or is_workday_url(job.get('url','')))
         accepted=exact and needs_details(job)
+    if (not accepted and internship and not summer and 'summer-internship' in s['seniority']
+            and s.get('seasonless_internships') is True and season_unspecified(job)):
+        accepted=summer=True
     if not accepted:
         raise Blocked({'internship':'internship_out_of_scope','part-time':'parttime_out_of_scope','new-grad':'fulltime_out_of_scope'}[kind])
     if not _role_matches(job,s['roles'],metadata=metadata):raise Blocked('role_mismatch')
