@@ -120,6 +120,7 @@ REASON_GUIDANCE = {
     'posting_fetch_failed': ('The posting did not load', 'The worker retries this later.'),
     'posting_details_required': ('Employer posting details are needed', 'The worker must read the official role before judging eligibility or relevance. Metadata-only listings do not count as application attempts.'),
     'navigation_failed': ('The posting did not load', 'The worker retries this later.'),
+    'verification_client_unready': ("The employer's verification check did not load", 'Nothing was saved. The worker retries this later.'),
     'unexpected_redirect': ('The employer moved this application to its own site', 'Open the posting and apply there.'),
     'posting_changed_review': ('The posting changed', 'Review the official posting before applying.'),
     'provider_timeout': ('The model did not answer in time', 'The worker retries this later. Raise the model timeout if it keeps happening.'),
