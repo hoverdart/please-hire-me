@@ -10,7 +10,7 @@ from .field_context import (APPLICANT_VIDEO_LINK, DESIRED_TOTAL_COMPENSATION, EM
 from .answer_context import GENERIC_WORK_COUNTRY, employment_country_question, work_country_location, us_city_location
 
 # Bump when deterministic resolution changes so unattempted holds can recheck.
-AUTOMATIC_ANSWER_VERSION=49
+AUTOMATIC_ANSWER_VERSION=50
 PRIMARY_WORK_LOCATION = re.compile(r'where will you primarily be working from if hired[? *]*', re.I)
 INDUSTRY_YEARS_QUESTION = re.compile(r'how many years of industry experience do you have[? *]*', re.I)
 WRITING_SOURCE_VERSION = 4
@@ -27,6 +27,7 @@ RULES = [
     (r"^(?:please )?(?:provide|enter|share) your (?:mobile |cell )?(?:phone|telephone)(?: number)?\.?\*?$", "phone"),
     (r"^what is your (?:expected |anticipated )?graduation (?:date|month and year)\??\*?$", "graduation"),
     (r"^(?:are you )?requesting (?:visa )?sponsorship\??\*?$", "needs_sponsorship"),
+    (r"^(?:(?:will|do) you (?:now or in the future )?(?:require|need) )?visa support\??\*?$", "needs_sponsorship"),
     (r"^city where you (?:currently )?(?:live|reside)\*?$", "city"),
     (r"^when can you start (?:the |this |your )?internship\??\*?$", "internship_start"),
     (r"^(current |your )?location( \(city\))?\*?$", "location"), (r"^city\*?$", "city"),
@@ -36,6 +37,7 @@ RULES = [
     (r"^linkedin( profile)?( url| link)?\*?$", "linkedin"), (r"^github( profile)?( url| link)?\*?$", "github"),
     (r"^(?:what is )?your github (?:username|user name|handle)\??\*?$", "github"),
     (r"^(website|personal website|portfolio)( url| link)?\*?$", "website"),
+    (r"^(?:(?:please )?(?:share|provide|include) )?(?:a |the |your )?(?:link to (?:a |your )?)?(?:github|git hub) (?:repo|repository|project)(?: link| url)?\.?\*?$", "github"),
     (r"^(school|university|college|school name|university name|school (?:or|/) university|college\s*/\s*university|university\s*/\s*college)\*?$", "school"),
     (r"^(major|field of study|discipline|discipline\s*/\s*field of study)\*?$", "major"), (r"^(cumulative )?gpa\*?$", "gpa"),
     (r"^(expected |anticipated )?graduation( date| semester| term| season| month| year| month\s*/\s*year| month and year)?\*?$", "graduation"),
@@ -248,6 +250,10 @@ def field_key(label):
         return 'onsite'
     if re.search(r'(?:open|willing|comfortable).*(?:in.person|on.?site|in office)|^i understand that this position requires me to work on.site|(?:can|able to).*work (?:from|at|in).*(?:office|headquarters|\bhq\b)',label):return 'onsite'
     if 'office' in label and re.search(r'willing and able to accommodate this work environment',label):return 'onsite'
+    if (re.search(r'\b(?:on.?site|in.?office|in.person)\b.{0,40}\b(?:five|5|four|4) days (?:a|per) week|\b(?:fully|full.time) (?:on.?site|in.?office|in.person)\b',label)
+            and re.search(r'\b(?:are you able|can you|will you be able|are you willing|able to (?:meet|commit)|comfortable)\b|^this (?:role|position) (?:is|requires)',label)
+            and not re.search(r'\b(?:live|reside|commut|relocat|located)\w*',label)):
+        return 'onsite'
     return None
 
 
@@ -2045,8 +2051,15 @@ def resolve(store, host, field, provider=None, context=None):
                 hourly=re.fullmatch(r'\$?(\d+(?:\.\d+)?)\s*(?:/\s*(?:hr?|hours?)|per hour|hourly)',value,re.I)
                 if not hourly:raise Blocked('missing_fact','Confirm an hourly pay requirement; an annual amount cannot be converted without a confirmed schedule')
                 value=hourly[1]
+            exact=None
+            if key=='graduation' and (field.get('date_format') or field.get('history_date_part')=='day_number'):
+                # A date control needs a day: use the confirmed exact date within that month.
+                exact=store.facts().get('graduation_date')
+                if exact and re.fullmatch(r'\d{4}-\d{2}',value) and exact['value'][:7]==value:value=exact['value']
+                else:exact=None
             value=present(key,value,field)
             provenance={'fact_key':key,'revision':fact['revision']}
+            if exact:provenance['graduation_date_revision']=exact['revision']
             if source_key!=key:provenance['source_fact']=source_key
     if field.get('type')=='checkbox-group' and options and selections(value,options):
         # Exact choices for a question that states how many it wants.

@@ -275,9 +275,143 @@ def annual_compensation(store, field, job):
     return _answer(value, facts, posting=digest([job.get('url'), job.get('title')]))
 
 
+US_CITIZENSHIP = {'us', 'usa', 'unitedstates', 'unitedstatesofamerica'}
+EMBARGOED = r'(?:North Korea|Syria|Iran|Cuba|Crimea|Sudan|Russia|Belarus|Venezuela|(?:the )?(?:so-called )?(?:Donetsk|Luhansk)(?: People\'s Republic)?)'
+
+
+def _us_only(store):
+    facts = _facts(store, 'citizenship', 'sole_us_citizenship', value=None)
+    if (not facts or facts['sole_us_citizenship']['value'] != 'Yes'
+            or re.sub(r'[^a-z]', '', facts['citizenship']['value'].casefold()) not in US_CITIZENSHIP):
+        return None
+    return facts
+
+
+def embargoed_country(store, field):
+    """A sole US citizen and resident is not a citizen or resident of an embargoed country."""
+    label = _label(field)
+    listed = re.search(r'(?:citizenship|citizen|national|permanent resid\w*)[^?]{0,120}?(?:one of the following|any of the following|in any of|of)\s*(?:countries|country)?\s*:?\s*'
+                       r'(' + EMBARGOED + r'(?:\s*[;,]\s*(?:or\s+|and\s+)?' + EMBARGOED + r'){1,8})\s*\??', label, re.I)
+    if not listed or re.search(r'travel|visit|business|family|relative|employ|ancest|born|birth', label, re.I):
+        return None
+    facts = _us_only(store)
+    value = _one(field.get('options', []), r'no') if facts else None
+    return _answer(value, facts) if value else None
+
+
+def military_service(store, field):
+    label = _label(field)
+    status = re.fullmatch(r'What is your (?:current )?military status\??', label, re.I)
+    if not (status or re.fullmatch(r'(?:Have you (?:ever )?served|Do you currently serve|Are you currently serving) in the (?:U\.?S\.? )?(?:military|armed forces)\??', label, re.I)
+            or re.fullmatch(r'Are you (?:a )?(?:currently )?transitioning (?:U\.?S\.? )?(?:service ?member|military member)s?\??', label, re.I)):
+        return None
+    facts = _facts(store, 'military_service', value='No')
+    if not facts:
+        return None
+    pattern = r'(?:I have )?never served in (?:the|any) (?:U\.?S\.? )?(?:military|armed forces)|not applicable' if status else r'no'
+    value = _one(field.get('options', []), pattern)
+    return _answer(value, facts) if value else None
+
+
+def military_contacts(store, field):
+    label = _label(field)
+    if not (re.search(r'\b(?:military|armed forces|service ?members?)\b', label, re.I)
+            and re.search(r'\b(?:know|relatives?|family|spouse|partner|friends?|household|related)\b', label, re.I)
+            and re.match(r'(?:Do|Are|Have|Is)\b', label, re.I)):
+        return None
+    if re.search(r'employ|work(?:ed)? (?:for|at)|refer|veteran status|disab', label, re.I):
+        return None
+    facts = _facts(store, 'military_contacts', 'military_service', value='No')
+    value = _one(field.get('options', []), NO) if facts else None
+    return _answer(value, facts) if value else None
+
+
+def current_clearance(store, field):
+    label = _label(field)
+    if not (re.fullmatch(r'(?:Do you (?:currently )?(?:hold|have) (?:an? |any )?(?:active|current) (?:U\.?S\.? )?(?:Security )?Clearance(?:\(s\))?\??'
+                         r'(?: If so, what (?:clearance|level)[^?]{0,60}\??)?)', label, re.I)
+            or re.fullmatch(r'(?:Active|Current) (?:U\.?S\.? )?Security Clearance(?:\(s\))?(?: Level)?', label, re.I)
+            or re.fullmatch(r'What is your (?:current|active) (?:U\.?S\.? )?(?:security )?clearance(?: level)?\??', label, re.I)):
+        return None
+    facts = _facts(store, 'current_clearance', 'active_top_secret')
+    if not facts or facts['active_top_secret']['value'] != 'No' or facts['current_clearance']['value'].casefold() not in {'none', 'no', 'no clearance'}:
+        return None
+    options = field.get('options', [])
+    if options:
+        value = (_one(options, r'not applicable|n/?a|none|no(?: active)?(?: security)? clearance|i do not (?:hold|have)[^.]{0,60}')
+                 or _one(options, r'no'))
+    elif field.get('type') in {'text', 'textarea'}:
+        value = 'No' if re.match(r'Do you', label, re.I) else 'None'
+    else:
+        value = None
+    return _answer(value, facts) if value else None
+
+
+def stay_connected(store, field):
+    label = _label(field)
+    if not re.match(r'Stay Connected\b', label, re.I) or not re.search(r'safe sender|status updates|interview invitations', label, re.I):
+        return None
+    facts = _facts(store, 'stay_connected', value='Yes')
+    value = _one(field.get('options', []), r'yes(?:,? I (?:will|have|agree|understand)[^.]{0,80})?|I (?:will|have|agree|understand|acknowledge)[^.]{0,80}|ok(?:ay)?|acknowledged?') if facts else None
+    return _answer(value, facts) if value else None
+
+
+SOURCES = {
+    'linkedin': r'linked ?in\b[^,;]{0,40}',
+    'indeed': r'indeed(?:\.com)?\b[^,;]{0,40}',
+    'company website': r'(?:(?:the )?(?:company|corporate|employer|our|(?!glassdoor|handshake|built ?in|wellfound|angel|simplify|ziprecruiter|monster|dice|google|github|levels|university|school|college)[A-Z][\w&.-]{0,30})(?:\'s)? )?(?:web ?site|careers? (?:page|site|website|portal))(?:\s*/\s*careers? (?:page|site))?(?: \([^)]{0,40}\))?',
+}
+
+
+def _source_key(text):
+    text = ' '.join(text.casefold().replace('the ', '').split())
+    if 'linkedin' in text.replace(' ', ''):
+        return 'linkedin'
+    if 'indeed' in text:
+        return 'indeed'
+    if re.fullmatch(r'(?:company|corporate|employer)?\s*(?:web ?site|careers? (?:page|site))', text):
+        return 'company website'
+    return None
+
+
+def referral_source(store, field):
+    """Answer "how did you hear" with the applicant's listed sources, most common first."""
+    label = _label(field)
+    if not re.fullmatch(r'(?:Please (?:tell us|share|indicate|let us know) )?how (?:did )?you (?:first )?(?:hear|heard|learn|learned|find out|found out) (?:about|of) '
+                        r'(?:us|this|the|our|[A-Z])[^?]{0,80}\??(?:\s*\(?(?:If (?:Other|other)|Please specify)[^)]{0,60}\)?\.?)?\.?', label, re.I):
+        return None
+    if re.search(r'referr|who referred|employee name|recruiter name', label, re.I):
+        return None
+    facts = _facts(store, 'referral_source')
+    if not facts:
+        return None
+    sources = [key for part in re.split(r'\s*[,;]\s*(?:or\s+)?|\s+or\s+', facts['referral_source']['value']) if (key := _source_key(part))]
+    if not sources:
+        return None
+    options = field.get('options', [])
+    if field.get('type') == 'checkbox-group' or re.search(r'select all|check all', label, re.I):
+        return None
+    if not options:
+        if field.get('type') not in {'text', 'textarea'}:
+            return None
+        names = {'linkedin': 'LinkedIn', 'indeed': 'Indeed', 'company website': 'Company website'}
+        return _answer(names[sources[0]], facts)
+    for source in sources:
+        value = _one(options, SOURCES[source])
+        if value:
+            return _answer(value, facts)
+    if {'linkedin', 'indeed'} & set(sources):
+        value = _one(options, r'(?:online )?job (?:board|site|posting|search(?: site)?)s?(?: \([^)]{0,60}\))?|job board[^,;]{0,60}')
+        if value:
+            return _answer(value, facts)
+    return None
+
+
 def derived_answer(store, field, job):
     for rule in (debarment, family_health_care, referral, conflict_of_interest, government_relative, visa_holder,
-                 math_competitions, act_score, standardized_test_type, strongest_language, weekly_hours, county):
+                 math_competitions, act_score, standardized_test_type, strongest_language, weekly_hours, county,
+                 embargoed_country, military_service, military_contacts, current_clearance, stay_connected,
+                 referral_source):
         answer = rule(store, field)
         if answer:
             return answer

@@ -130,9 +130,13 @@ def cycle(store,repo,discover=True,live=True,limit=None,browser_factory=Browser,
         store.recover()
         from .reports import recover_reports
         recover_reports(store)
+        store.peer_receive_ok=False
         if live and not paused_at_start:
             retried=store.retry_undispatched_ashby()
             if retried:store.event('undispatched_ashby_retried',None,{'jobs':retried})
+            # Read peer lists before screening; a failed read never takes over a peer's employers.
+            from .peer import sync as peer_sync
+            peer_sync(store)
         store.run_generation=store.control_generation() if live else None
         store.preparation_generation=(store.control_generation() if requested_generation is None else requested_generation) if not live else None
         rid=uuid.uuid4().hex; s=store.settings(); count=0; attempts=0; reasons={}; outcomes={}; start=time.monotonic();discovered_count=None;eligible_count=None
@@ -251,6 +255,7 @@ def cycle(store,repo,discover=True,live=True,limit=None,browser_factory=Browser,
             # group their related writes, avoiding several SD-card fsyncs per
             # excluded job. Browser/model work remains outside transactions.
             pending=_candidate_rows(store,ids);screening_done=False
+            from .peer import skip_reason as peer_skip
             while not screening_done:
                 batch_started=time.monotonic()
                 with store.transaction():
@@ -263,7 +268,10 @@ def cycle(store,repo,discover=True,live=True,limit=None,browser_factory=Browser,
                             screening_done=True;break
                         job=json.loads(row['payload'])
                         alias_reason=ashby_snapshot.reason(job)
-                        if alias_reason:
+                        peer_reason=peer_skip(store,job,s)
+                        if peer_reason:
+                            screening_skips[peer_reason]+=1
+                        elif alias_reason:
                             screening_skips[alias_reason]+=1
                         elif needs_details(job):
                             existing=store.db.execute('SELECT reason FROM job_holds WHERE job_id=?',(job['id'],)).fetchone()
@@ -517,6 +525,10 @@ def cycle(store,repo,discover=True,live=True,limit=None,browser_factory=Browser,
                 if live:flush_reports(store)
             except Exception as e:
                 store.event('batch_report_failed',rid,{'reason':getattr(e,'reason',type(e).__name__)})
+            if live:
+                # Publish this cycle's submissions to peer workers.
+                from .peer import sync as peer_sync
+                peer_sync(store,receive_first=False)
             if live and store.settings()['gmail_feedback']:
                 try:
                     from .recruiting_feedback import sync

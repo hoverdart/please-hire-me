@@ -153,3 +153,22 @@ systemctl --user start please-hire-me-dashboard.service
 Run each step only after the preceding one succeeds. If Git reports local changes or a diverged branch, resolve those before continuing; do not discard them to force an update. The install-only flag keeps the existing workspace settings and leaves dashboard startup to systemd.
 
 Confirm history and documents in the dashboard. Restore the saved interval with **Preferences → Apply saved interval**, check the installed schedule, then resume when ready. A code update does not require reimporting your applicant data. Keep off-device backups, and check available disk space before large local test runs.
+
+## Two workers sharing one applicant
+
+Two Pis on different networks can apply in parallel, which also spreads Workday traffic over two public IP addresses. They never share a ledger. Instead they coordinate through the applicant's Gmail account (applicant decision, 2026-12-05):
+
+- Each employer belongs to exactly one worker, chosen by a stable hash of the normalized company name. A worker skips other workers' employers (`peer_owned` in the run's screening skips).
+- After each change, and at least every six hours, a worker mails itself a compressed list of every posting it submitted or may have submitted (subject `HireMeMaybe worker sync from <node>`). Every worker skips those postings, and the same role under another link (`peer_applied`). A Gmail filter on that subject can skip the inbox.
+- A worker applies nothing until every peer has published at least once (`peer_unverified`). This proves the peer runs the protocol. A peer silent for `stale_hours` has its employers taken over, except for the postings in its last list, and only after a successful mailbox read in that cycle.
+- Only messages carrying Gmail's SENT label, from and to the applicant, are read. A list can only suppress applications.
+- Batch reports leave out holds at another worker's employers, so each held item is reported once.
+
+Set up both workers from one history. Pause the running worker, create a backup there and restore it on the second Pi into a new directory (see *Move an existing workspace*). Then set the same node list on both, with each one's own name, and resume:
+
+```bash
+.venv/bin/python -I -c 'import sys;from hireme.store import Store
+s=Store(sys.argv[1]);s.update_settings({"peer_coordination":{"enabled":True,"node":sys.argv[2],"nodes":["second-sv","sv-pi"],"stale_hours":12}})' ~/.local/share/please-hire-me second-sv
+```
+
+Confirm each worker's facts separately: facts are not copied between workers after the restore. Deploy fixes to both hosts with `scripts/deploy_pi.sh`.
