@@ -61,6 +61,12 @@ DEFAULTS = {
     # Count an internship whose title and posting name no term as a summer
     # placement. A posting naming another term or year is still excluded.
     "seasonless_internships": False,
+    # Apply when a posting's graduation wording cannot be parsed. A definite
+    # mismatch still excludes the posting; forms are answered truthfully.
+    "apply_unparsed_graduation_windows": False,
+    # Several workers sharing one Gmail account split employers between them
+    # and exchange applied-posting lists by self-addressed email (peer.py).
+    "peer_coordination": {"enabled": False, "node": "", "nodes": [], "stale_hours": 12},
     "min_annual_usd": 0,
     "min_hourly_usd": 0,
     "skip_companies": [],
@@ -81,6 +87,9 @@ def validate_settings(changes: dict, current: dict | None = None) -> dict:
     s.update(copy.deepcopy(current or {}))
     s.update(changes)
     if type(s['adaptive_browser']) is not bool:raise ValueError('Invalid adaptive_browser')
+    if type(s['apply_unparsed_graduation_windows']) is not bool:raise ValueError('Invalid apply_unparsed_graduation_windows')
+    from .peer import validate as validate_peer
+    validate_peer(s['peer_coordination'])
     from .resume_styles import validate_style
     # Stored as the applicant chose it; readers expand template defaults.
     validate_style(s['resume_style'])
@@ -255,6 +264,13 @@ FACTS = {
     "max_weekly_hours": "Most hours per week you will commit to (for example 60)",
     "relocation_assistance": "Need relocation assistance from the employer (Yes / No)",
     "parttime_salary": "Desired hourly pay for part-time roles during the school year (for example $20/hr)",
+    "graduation_date": "Exact expected graduation date (YYYY-MM-DD)",
+    "referral_source": "Where you hear about openings, most common first (for example LinkedIn, Indeed, Company website)",
+    "sole_us_citizenship": "The US is your only citizenship and permanent residency (Yes / No)",
+    "military_service": "Have served or currently serve in any military, including as a transitioning service member (Yes / No)",
+    "military_contacts": "Personally know or are related to current or former US military members (Yes / No)",
+    "current_clearance": "Security clearance held now (for example None)",
+    "stay_connected": "Agree to employer status-update requests such as adding their sender to your safe list (Yes / No)",
 }
 REQUIRED = {"full_name", "first_name", "last_name", "email", "phone", "location", "graduation",
             "work_authorized_us", "needs_sponsorship", "us_person", "professional_years", "skills"}
@@ -267,6 +283,7 @@ BOOLEANS |= {'standard_application_acknowledgment','advertised_work_schedule','a
 BOOLEANS |= {'clearance_eligible'}
 BOOLEANS |= {'accept_employer_application_terms','customer_or_business_development_experience','employment_restrictions'}
 BOOLEANS |= {'outstanding_offers','women_program_interest','ip_assignment_obligations'}
+BOOLEANS |= {'sole_us_citizenship','military_service','military_contacts','stay_connected'}
 BOOLEANS |= {'debarred','family_health_care_professionals','referred','math_competitions','act_taken','relocation_assistance'}
 
 
@@ -294,7 +311,7 @@ def validate_fact(key: str, value: str) -> str:
         raise ValueError('Use a four-digit high school graduation year')
     if key in {"graduation", "college_start", "earliest_start", "latest_start", "high_school_graduation"} and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", value):
         raise ValueError("Use YYYY-MM")
-    if key in {'fulltime_start','internship_start','internship_end'}:
+    if key in {'fulltime_start','internship_start','internship_end','graduation_date'}:
         from datetime import date
         try:
             if not re.fullmatch(r'\d{4}-\d{2}-\d{2}',value):raise ValueError
@@ -308,6 +325,10 @@ def validate_fact(key: str, value: str) -> str:
         raise ValueError('Use a whole number of hours from 10 to 80')
     if key == 'parttime_salary' and not re.fullmatch(r'\$\d{1,3}(?:\.\d{1,2})?/hr', value):
         raise ValueError('Use an hourly amount such as $20/hr')
+    if key == 'referral_source' and not re.fullmatch(r"[A-Za-z][A-Za-z0-9 .&'/-]{0,40}(?:\s*[,;]\s*(?:or\s+)?[A-Za-z][A-Za-z0-9 .&'/-]{0,40}){0,5}", value):
+        raise ValueError('List up to six sources separated by commas')
+    if key == 'current_clearance' and not re.fullmatch(r"[A-Za-z][A-Za-z0-9 /()-]{0,60}", value):
+        raise ValueError('Name the clearance, or None')
     if key == 'strongest_programming_language' and not re.fullmatch(r'[A-Za-z][A-Za-z0-9+#. -]{0,30}', value):
         raise ValueError('Name one programming language')
     if key == "professional_years" and (not re.fullmatch(r"\d+(?:\.\d+)?", value) or float(value) > 80):

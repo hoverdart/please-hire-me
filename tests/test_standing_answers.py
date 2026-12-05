@@ -174,3 +174,96 @@ def test_relocate_to_the_postings_city_from_confirmed_relocation(facts):
     assert standing_answers.relocate_to_posting(facts, field(label), job) is None
     plain = 'Are you currently located in, or willing to relocate to Pleasanton?'
     assert standing_answers.relocate_to_posting(facts, field(plain), job)['value'] == 'Yes'
+
+
+NEW_FACTS = {'citizenship': 'United States', 'sole_us_citizenship': 'Yes', 'military_service': 'No', 'military_contacts': 'No',
+             'current_clearance': 'None', 'active_top_secret': 'No', 'stay_connected': 'Yes',
+             'referral_source': 'LinkedIn, Indeed, or Company website'}
+
+
+@pytest.mark.parametrize('label,options,expected', [
+    ('Is your most recent country of (1) citizenship or (2) permanent residency one of the following countries: '
+     'North Korea; Syria; Iran; or Cuba?', ('Yes', 'No'), 'No'),
+    ('Have you served in the military?*', ('Yes', 'No'), 'No'),
+    ('Are you a transitioning service member?', ('Yes', 'No'), 'No'),
+    ('What is your military status?*', ('I am on active duty', 'I am part of the national guard or on reserve',
+                                        'I have never served in the military', 'I identify as a protected veteran'),
+     'I have never served in the military'),
+    ('Do you have any family members or friends currently serving in the U.S. military?', ('Yes', 'No'), 'No'),
+    ('Active Security Clearance(s)', ('Top Secret SCI', 'Secret', 'Expired Clearance', 'Not Applicable'), 'Not Applicable'),
+    ('Do you have an active Security Clearance? If so, what clearance do you hold?', (), 'No'),
+    ('Stay Connected | To ensure you receive status updates and interview invitations, please add no-reply@hire.lever.co '
+     'to your safe sender list', ('Yes', 'No'), 'Yes'),
+    ('How did you hear about this job?*', ('LinkedIn Job Posting', 'Recruiter Reach Out', 'Referral from Employee'),
+     'LinkedIn Job Posting'),
+    ('How did you hear about the role?*', ('University Career Portal (e.g., Handshake)', 'Company Website / Careers Page'),
+     'Company Website / Careers Page'),
+    ('How did you hear about us?*', ('Word of mouth', 'Campus Recruiting/ School', 'Recruiter', 'Google', 'Job Board'),
+     'Job Board'),
+    ('Please tell us how you heard about this internship opportunity.✱', (), 'LinkedIn'),
+])
+def test_new_standing_facts_answer_their_questions(store, label, options, expected):
+    store.put_facts(NEW_FACTS)
+    kind = 'combobox' if options else 'text'
+    answer = standing_answers.derived_answer(store, field(label, options, kind), posting(store))
+    assert answer and answer['value'] == expected
+
+
+@pytest.mark.parametrize('label,options', [
+    ('Have you travelled to North Korea; Syria; Iran; or Cuba?', ('Yes', 'No')),
+    ('Were you referred by an employee? How did you hear about us?', ('LinkedIn', 'Other')),
+    ('How did you hear about this opportunity? (select all that apply)', ('LinkedIn', 'Indeed')),
+    ('How did you hear about us?', ('Word of mouth', 'Recruiter')),
+    ('Do you have a family member employed by Acme or the U.S. military?', ('Yes', 'No')),
+])
+def test_new_standing_rules_abstain_outside_their_shape(store, label, options):
+    store.put_facts(NEW_FACTS)
+    assert standing_answers.derived_answer(store, field(label, options), posting(store)) is None
+
+
+def test_embargo_answer_needs_sole_us_citizenship(store):
+    store.put_facts({**NEW_FACTS, 'sole_us_citizenship': 'No'})
+    label = ('Is your most recent country of (1) citizenship or (2) permanent residency one of the following countries: '
+             'North Korea; Syria; Iran; or Cuba?')
+    assert standing_answers.derived_answer(store, field(label), posting(store)) is None
+
+
+def test_date_controls_use_the_exact_graduation_date(store):
+    job = posting(store)
+    date = {'label': 'Graduation Date', 'type': 'text', 'options': [], 'required': True, 'maxlength': -1,
+            'date_format': 'MM/DD/YYYY'}
+    with pytest.raises(Blocked):
+        resolve(store, 'jobs.ashbyhq.com', dict(date), context=job)
+    store.put_facts({'graduation_date': '2028-05-15'})
+    answer = resolve(store, 'jobs.ashbyhq.com', dict(date), context=job)
+    assert answer['value'] == '05/15/2028' and 'graduation_date_revision' in answer['provenance']
+    # A date in another month is not the confirmed graduation month.
+    store.put_facts({'graduation_date': '2028-06-01'})
+    with pytest.raises(Blocked):
+        resolve(store, 'jobs.ashbyhq.com', dict(date), context=job)
+
+
+@pytest.mark.parametrize('label', [
+    'This role requires working on-site five days per week. Are you able to meet this requirement?',
+    'This role is fully in-office, five days a week. Are you able to commit to this?',
+])
+def test_five_day_onsite_questions_use_the_onsite_fact(label):
+    from hireme.answers import field_key
+    assert field_key(label) == 'onsite'
+
+
+def test_onsite_rule_leaves_residence_questions_alone():
+    from hireme.answers import field_key
+    assert field_key('This role requires working onsite 5 days per week. Do you currently live within commuting distance?') != 'onsite'
+
+
+def test_repository_link_questions_use_the_github_fact():
+    from hireme.answers import field_key
+    assert field_key('GitHub Repository Link') == 'github'
+    assert field_key('Please share a link to a GitHub repository') == 'github'
+
+
+def test_visa_support_questions_use_the_sponsorship_fact():
+    from hireme.answers import field_key
+    assert field_key('Visa Support') == 'needs_sponsorship'
+    assert field_key('Will you require visa support?') == 'needs_sponsorship'

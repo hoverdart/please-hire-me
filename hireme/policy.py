@@ -730,7 +730,11 @@ def eligible(job,s,facts):
             raise Blocked("citizenship_or_clearance_review")
     grad=facts.get("graduation",{}).get("value","")
     from .graduation import required
-    required(desc,grad)
+    try:required(desc,grad)
+    except Blocked as error:
+        # The applicant chose to apply when a cutoff cannot be read. A definite
+        # mismatch still excludes the posting, and forms state the real date.
+        if error.reason!='graduation_window_review' or not s.get('apply_unparsed_graduation_windows'):raise
     if summer:
         _check_required_summer_dates(desc,facts)
     calendar_title=_internship_calendar_title(job)

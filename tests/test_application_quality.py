@@ -356,3 +356,27 @@ def test_company_verification_hold_releases_once_the_verification_is_reconciled(
     assert not ready(store,other)
     store.reconcile(aid,False,'Synthetic: no thank-you email arrived for this attempt')
     assert ready(store,other)
+
+
+def test_one_posting_listed_under_two_links_is_one_outstanding_task(store):
+    from hireme.reports import _outstanding
+    base='https://jobs.ashbyhq.com/acme/0c88b508-432d-442d-aa5f-486e08aaf5a7'
+    jobs=[]
+    for url in (base,base+'/application?embed=true'):
+        job={'id':digest(url),'url':url,'host':'jobs.ashbyhq.com','company':'Acme','title':'Software Engineer Intern',
+             'location':'San Francisco, CA','description':'Summer 2027 internship.','source':'test'}
+        store.upsert_job(job);hold(store,job,'missing_answers');jobs.append(job)
+    manual,_=_outstanding(store)
+    assert len(manual)==1
+
+
+def test_a_posting_confirmed_under_another_link_is_not_outstanding(store,package):
+    from hireme.reports import _outstanding
+    base='https://jobs.lever.co/acme/req-123'
+    copy={'id':digest(base+'/apply'),'url':base+'/apply','host':'jobs.lever.co','company':'Acme',
+          'title':'Software Engineer Intern Summer 2027','location':'San Francisco, United States','description':'x','source':'test'}
+    store.upsert_job(copy);hold(store,copy,'missing_answers')
+    assert copy['id'] in _outstanding(store)[0]
+    original=store.db.execute('SELECT payload FROM jobs WHERE url=?',(base,)).fetchone()
+    aid=store.prepare(json.loads(original['payload']),package);store.begin_submit(aid);store.finish(aid,'confirmed','Synthetic receipt')
+    assert copy['id'] not in _outstanding(store)[0]

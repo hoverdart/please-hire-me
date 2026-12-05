@@ -190,6 +190,8 @@ CREATE INDEX IF NOT EXISTS job_holds_reason_job ON job_holds(reason,job_id);
 CREATE INDEX IF NOT EXISTS employer_accounts_state ON employer_accounts(state);
 CREATE INDEX IF NOT EXISTS runs_status_started ON runs(status,started);
 """
+from .peer import SCHEMA as PEER_SCHEMA
+SCHEMA += PEER_SCHEMA + "\n"
 
 # Settings added after 0.5.0rc16. That release rejects unknown keys in the
 # shared settings record, so these live in their own row: a ledger written by

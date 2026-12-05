@@ -95,8 +95,17 @@ def _recruiting_next_steps(store,email,structured=False):
 def _outstanding(store):
     """Keep earlier unresolved work visible without replaying applications."""
     from .job_holds import ELIGIBILITY_REVIEWS
-    manual={};uncertain={}
-    for row in store.db.execute('''SELECT h.*,j.company,j.title,j.url FROM job_holds h JOIN jobs j ON j.id=h.job_id
+    manual={};uncertain={};seen_postings=set()
+    from .util import application_history_key
+    confirmed_postings=set()
+    for (url,) in store.db.execute('''SELECT j.url FROM application_records a JOIN jobs j ON j.id=a.job_id WHERE a.state='confirmed'
+            UNION SELECT j.url FROM job_decisions d JOIN jobs j ON j.id=d.job_id WHERE d.decision='manually_applied' '''):
+        try:confirmed_postings.add(application_history_key(url))
+        except ValueError:pass
+    from .peer import skip_reason as peer_skip
+    settings=store.settings()
+    for row in store.db.execute('''SELECT h.*,j.company,j.title,j.url,json_extract(j.payload,'$.location') AS location
+        FROM job_holds h JOIN jobs j ON j.id=h.job_id
         WHERE (h.category IN ('information','mapping','documents','account','review','connection','unsupported')
         OR (h.category='transient' AND h.retry_at IS NULL AND h.retry_count>=2)
         OR h.reason IN ('''+','.join('?' for _ in ELIGIBILITY_REVIEWS)+'''))
@@ -108,10 +117,18 @@ def _outstanding(store):
         # tasks for every newly discovered role at that company. The original
         # uncertain/verification-pending record is reported below.
         if item['reason'] in {'company_uncertain','company_verification_pending'}:continue
+        # Another worker owns this employer or already applied; its own report covers it.
+        if peer_skip(store,item,settings) in {'peer_owned','peer_applied'}:continue
         if item['reason']=='model_budget_exhausted':
             evidence=json.loads(item['evidence'])
             fields=evidence.get('information_fields',evidence.get('fields',[]))
             if not any(field['reason']!='model_budget_exhausted' for field in fields):continue
+        # Feeds list one requisition under several links (/application, ?embed=true).
+        # It is one task for the applicant: report the highest-ranked copy once.
+        try:identity=application_history_key(item['url'])
+        except ValueError:identity=item['job_id']
+        if identity in seen_postings or identity in confirmed_postings:continue
+        seen_postings.add(identity)
         manual[item['job_id']]=item
     for row in store.db.execute('''SELECT a.job_id,a.state,a.updated,j.company,j.title,j.url FROM application_records a
         JOIN jobs j ON j.id=a.job_id WHERE a.state IN ('unknown','submitting','awaiting_verification') ORDER BY a.updated DESC'''):
