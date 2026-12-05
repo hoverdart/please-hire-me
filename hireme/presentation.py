@@ -48,7 +48,7 @@ REASON_GUIDANCE = {
     'prior_application_check_budget': ('Company email checks reached the batch limit', 'The next cycle can continue from saved scan progress. No application allowance was consumed by these checks.'),
     'seniority_mismatch': ('Outside your experience level', 'Your desk will keep looking for roles at your chosen level.'),
     'role_mismatch': ('Outside your chosen roles', 'Your desk will keep looking for your role keywords.'),
-    'internship_out_of_scope': ('Internships are outside your search', 'Change seniority in Preferences if you want to include internships.'),
+    'internship_out_of_scope': ('This internship’s term is outside your search', 'Only the internship terms chosen under seniority in Preferences (such as Summer 2027) are applied to; co-ops and other seasons stay out.'),
     'fulltime_out_of_scope': ('Full-time roles are outside your search', 'Change seniority in Preferences if you want to include new-grad roles.'),
     'parttime_out_of_scope': ('Part-time roles are outside your search', 'Add part-time in Preferences if you want to include these roles.'),
     'location_mismatch': ('Outside your chosen locations', 'Review your location preferences if your search has changed.'),
