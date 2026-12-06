@@ -221,8 +221,8 @@ def test_cached_writing_is_reassembled_for_a_shorter_field(store,job):
 
 
 def test_high_school_is_distinct_from_university(store,job):
-    store.put_facts({'high_school':'Dougherty Valley High School','school':'UC Berkeley'})
-    assert resolve(store,job['host'],field('What high school did you attend?'))['value']=='Dougherty Valley High School'
+    store.put_facts({'high_school':'Fixture Valley High School','school':'UC Berkeley'})
+    assert resolve(store,job['host'],field('What high school did you attend?'))['value']=='Fixture Valley High School'
     assert resolve(store,job['host'],field('Which university do you attend?'))['value']=='UC Berkeley'
     with pytest.raises(Blocked):resolve(store,job['host'],field('High school GPA','number'))
 

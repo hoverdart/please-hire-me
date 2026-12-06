@@ -146,10 +146,10 @@ def test_gpa_between_listed_points_uses_the_value_below():
     from hireme.answers import _option_value, field_key
     options = ['%.2f' % (5 - 0.05 * i) for i in range(41)] + ['Below 3.0']
     assert field_key('GPA (Undergraduate)*') == 'gpa'
-    assert _option_value('gpa', '3.762/4.00', options) == '3.75'
+    assert _option_value('gpa', '3.781/4.00', options) == '3.75'
     # Uneven or coarse lists are not a uniform scale and stay unresolved.
     with pytest.raises(Blocked):
-        _option_value('gpa', '3.762/4.00', ['4.0', '3.5', '3.0', '2.5', '2.0', '1.5'])
+        _option_value('gpa', '3.781/4.00', ['4.0', '3.5', '3.0', '2.5', '2.0', '1.5'])
 
 
 def test_sat_options_with_a_scale_or_a_range():

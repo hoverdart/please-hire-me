@@ -14,7 +14,7 @@ OPTIONS=['Asian (Not Hispanic or Latino) (United States of America)',
          'Decline to State (United States of America)']
 
 
-@pytest.mark.parametrize('race',['Asian','Southeast Asian','South Asian','East Asian'])
+@pytest.mark.parametrize('race',['Asian','South-East Asian','South Asian','East Asian'])
 def test_us_compound_ethnicity_requires_both_confirmed_sources(store,job,package,race):
     store.put_facts({'race':race,'hispanic_latino':'No'})
     field={'label':'What is your ethnicity?*','type':'combobox','options':OPTIONS,'required':True}
