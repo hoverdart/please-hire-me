@@ -294,6 +294,26 @@ def _snapshots(store):
     return snapshots
 
 
+def left_to_peer(store, company, settings=None):
+    """True when another live node owns this company, so its boards need not be read here.
+
+    Unverified or silent peers return False: this node keeps reading so that a
+    stale peer's employers are taken over with fresh postings.
+    """
+    s = store.settings() if settings is None else settings
+    config = s['peer_coordination']
+    if not config['enabled'] or not company:
+        return False
+    snapshots = _snapshots(store)
+    peers = set(config['nodes']) - {config['node']}
+    if any(node not in snapshots for node in peers):
+        return False
+    responsible = owner(config, store.company(company, s))
+    if responsible == config['node']:
+        return False
+    return time.time() - snapshots[responsible]['received'] <= config['stale_hours'] * 3600
+
+
 def skip_reason(store, job, settings=None):
     """Why this worker must leave the posting to a peer, or None."""
     s = store.settings() if settings is None else settings

@@ -198,6 +198,30 @@ def source_result(store,sid,jobs=None,error=None):
     if results is not None:results[sid]='error' if error else 'ok'
 
 
+BOARD_PREFIX={'jobs.ashbyhq.com':'ash','boards.greenhouse.io':'gh','job-boards.greenhouse.io':'gh',
+              'boards.eu.greenhouse.io':'gh','job-boards.eu.greenhouse.io':'gh','jobs.lever.co':'lv','jobs.eu.lever.co':'lv'}
+
+
+def peer_boards(store):
+    """Boards whose known employer another live worker owns: that worker reads them.
+
+    A board maps to the employer named on postings already found there; boards
+    with no postings yet stay with every worker.
+    """
+    from .peer import left_to_peer
+    settings=store.settings()
+    if not settings['peer_coordination']['enabled']:return set()
+    companies={}
+    for url,company in store.db.execute('SELECT url,company FROM jobs WHERE host IN (%s)'%','.join('?'*len(BOARD_PREFIX)),tuple(BOARD_PREFIX)):
+        parts=urlsplit(url);slug=parts.path.strip('/').split('/')[0] if parts.path.strip('/') else ''
+        if slug and parts.hostname in BOARD_PREFIX:companies.setdefault((BOARD_PREFIX[parts.hostname],slug),set()).add(company)
+    owned=set()
+    for board,names in companies.items():
+        # Every employer seen on the board must belong elsewhere; a mixed board stays.
+        if all(left_to_peer(store,name,settings) for name in names):owned.add(board)
+    return owned
+
+
 def sweep_boards(store,repo,ats=None,limit=None,deadline_seconds=1800,*,prioritize_fit=False):
     deadline=time.monotonic()+deadline_seconds
     sources=board_sources(repo,ats,limit,store)
@@ -210,6 +234,8 @@ def sweep_boards(store,repo,ats=None,limit=None,deadline_seconds=1800,*,prioriti
         except (ValueError,TypeError,AttributeError):retry=None
         return not isinstance(retry,(int,float)) or retry<=current
     sources=[source for source in sources if due(source)]
+    elsewhere=peer_boards(store)
+    if elsewhere:sources=[source for source in sources if source not in elsewhere]
     # Revisit working boards before speculative slug probes. Rotate within each
     # group by age, so a large candidate list cannot starve known good sources.
     sources.sort(key=lambda x:(0 if checks.get(':'.join(x),{}).get('status')=='ok' else 1,
