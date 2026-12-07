@@ -271,6 +271,9 @@ FACTS = {
     "military_contacts": "Personally know or are related to current or former US military members (Yes / No)",
     "current_clearance": "Security clearance held now (for example None)",
     "stay_connected": "Agree to employer status-update requests such as adding their sender to your safe list (Yes / No)",
+    "office_preference": "Preferred office locations, most preferred first (for example Bay Area, San Francisco, Los Angeles, California, Austin, New York, Anywhere)",
+    "physical_requirements": "Able to perform the physical functions of the jobs you apply to without accommodation (Yes / No)",
+    "non_compete": "Subject to a non-compete agreement (Yes / No)",
 }
 REQUIRED = {"full_name", "first_name", "last_name", "email", "phone", "location", "graduation",
             "work_authorized_us", "needs_sponsorship", "us_person", "professional_years", "skills"}
@@ -285,6 +288,7 @@ BOOLEANS |= {'accept_employer_application_terms','customer_or_business_developme
 BOOLEANS |= {'outstanding_offers','women_program_interest','ip_assignment_obligations'}
 BOOLEANS |= {'sole_us_citizenship','military_service','military_contacts','stay_connected'}
 BOOLEANS |= {'debarred','family_health_care_professionals','referred','math_competitions','act_taken','relocation_assistance'}
+BOOLEANS |= {'physical_requirements','non_compete'}
 
 
 def validate_fact(key: str, value: str) -> str:
@@ -327,6 +331,8 @@ def validate_fact(key: str, value: str) -> str:
         raise ValueError('Use an hourly amount such as $20/hr')
     if key == 'referral_source' and not re.fullmatch(r"[A-Za-z][A-Za-z0-9 .&'/-]{0,40}(?:\s*[,;]\s*(?:or\s+)?[A-Za-z][A-Za-z0-9 .&'/-]{0,40}){0,5}", value):
         raise ValueError('List up to six sources separated by commas')
+    if key == 'office_preference' and not re.fullmatch(r"[A-Za-z][A-Za-z .'-]{1,40}(?:\s*,\s*[A-Za-z][A-Za-z .'-]{1,40}){0,11}", value):
+        raise ValueError('List up to twelve places separated by commas, most preferred first')
     if key == 'current_clearance' and not re.fullmatch(r"[A-Za-z][A-Za-z0-9 /()-]{0,60}", value):
         raise ValueError('Name the clearance, or None')
     if key == 'strongest_programming_language' and not re.fullmatch(r'[A-Za-z][A-Za-z0-9+#. -]{0,30}', value):
