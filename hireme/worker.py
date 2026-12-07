@@ -10,6 +10,9 @@ from zoneinfo import ZoneInfo
 
 from .browser import Browser
 from .discovery import sweep_boards,sweep_lists,sweep_portals,sweep_simplify,sweep_tech_internships
+
+DISCOVERY_SECONDS=480  # shared by every source in one cycle
+BOARD_SECONDS=300      # owned company boards first, before broad lists
 from .policy import eligible
 from .util import Blocked,now
 from .store import worker_lock
@@ -185,9 +188,10 @@ def cycle(store,repo,discover=True,live=True,limit=None,browser_factory=Browser,
             if discover:
                 enter_phase('discovery')
                 # Leave time to process saved candidates. Discovery has its own
-                # shared budget instead of three independent long sweeps.
+                # shared budget instead of three independent long sweeps. Runs
+                # take ~15 minutes of a 2-hour interval, so discovery can use 8.
                 from .net import Network
-                discovery_deadline=min(store.run_deadline,time.monotonic()+300)
+                discovery_deadline=min(store.run_deadline,time.monotonic()+DISCOVERY_SECONDS)
                 net=Network(discovery_deadline,checkpoint=store.checkpoint)
                 restricted=s['rollout_stage']=='restricted'
                 if focused:
@@ -204,7 +208,7 @@ def cycle(store,repo,discover=True,live=True,limit=None,browser_factory=Browser,
                     remaining=discovery_deadline-time.monotonic()
                     if ats and remaining>0:
                         options={'prioritize_fit':True} if focused else {}
-                        sweep_boards(store,repo,ats=ats,deadline_seconds=min(180,remaining),**options)
+                        sweep_boards(store,repo,ats=ats,deadline_seconds=min(BOARD_SECONDS,remaining),**options)
                 store.checkpoint()
                 if time.monotonic()<discovery_deadline:
                     if focused:sweep_lists(store,net,include_internships=False)

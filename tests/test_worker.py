@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import pytest
+from hireme.worker import BOARD_SECONDS, DISCOVERY_SECONDS
 from hireme.worker import cycle
 from hireme.util import Blocked,digest
 
@@ -509,8 +510,8 @@ def test_discovery_budget_leaves_cached_candidates_available_for_applications(st
     clock=[100.0];visited=[]
     monkeypatch.setattr('hireme.worker.time.monotonic',lambda:clock[0])
     def lists(s,net):
-        assert net.deadline==400
-        visited.append('lists');clock[0]=401
+        assert net.deadline==100+DISCOVERY_SECONDS
+        visited.append('lists');clock[0]=101+DISCOVERY_SECONDS
     monkeypatch.setattr('hireme.worker.sweep_lists',lists)
     def forbidden(*args,**kwargs):pytest.fail('Discovery exceeded its shared budget')
     monkeypatch.setattr('hireme.worker.sweep_portals',forbidden)
@@ -535,19 +536,19 @@ def test_restricted_board_discovery_prioritizes_enabled_ats_within_shared_budget
     def lists(s,net):nets.append(net);visited.append('lists');clock[0]+=100
     def portals(s,net):nets.append(net);visited.append('portals');clock[0]+=20
     def boards(s,repo,**kwargs):
-        assert kwargs=={'ats':['ash'],'deadline_seconds':180}
-        visited.append('boards');clock[0]+=170
+        assert kwargs=={'ats':['ash'],'deadline_seconds':BOARD_SECONDS}
+        visited.append('boards');clock[0]+=BOARD_SECONDS-10
     monkeypatch.setattr('hireme.worker.sweep_lists',lists)
     monkeypatch.setattr('hireme.worker.sweep_portals',portals)
     monkeypatch.setattr('hireme.worker.sweep_boards',boards)
     def connections(s):
-        assert s.run_deadline==400
+        assert s.run_deadline==100+DISCOVERY_SECONDS
         visited.append('connections')
-        clock[0]=401;s.checkpoint()
+        clock[0]=101+DISCOVERY_SECONDS;s.checkpoint()
     monkeypatch.setattr('hireme.platform_connections.sweep_connections',connections)
     result=cycle(store,Path('.'),limit=0)
     assert result['mode']=='live' and result['attempts']==0
-    assert nets[0] is nets[1] and nets[0].deadline==400
+    assert nets[0] is nets[1] and nets[0].deadline==100+DISCOVERY_SECONDS
     assert visited==['boards','lists','portals','connections']
     assert store.run_deadline is None
 
