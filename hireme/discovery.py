@@ -41,6 +41,10 @@ def board_sources(repo,ats=None,limit=None,store=None):
     for line in discovery_text(repo,'slug-candidates.txt').splitlines():
         if re.fullmatch(r"[A-Za-z0-9._-]{1,100}",line.strip()): slugs.add(line.strip())
     if store:
+        row=store.db.execute("SELECT payload FROM sources WHERE id=?",(HN_BOARDS,)).fetchone()
+        try:linked=json.loads(row[0]).get('boards',[]) if row else []
+        except (ValueError,TypeError,AttributeError):linked=[]
+        slugs.update(slug for _,slug in linked if isinstance(slug,str) and re.fullmatch(r"[A-Za-z0-9._-]{1,100}",slug))
         for row in store.db.execute("SELECT url FROM jobs"):
             p=urlsplit(row[0]);parts=p.path.strip("/").split("/")
             if p.hostname in ATS_HOSTS and parts and re.fullmatch(r"[A-Za-z0-9._-]{1,100}",parts[0]):slugs.add(parts[0])
@@ -338,9 +342,12 @@ def sweep_lists(store,net=None,*,include_internships=True):
     net=net or Network(time.monotonic()+600,checkpoint=store.checkpoint)
     if include_internships:sweep_simplify(store,net,'internships')
     sweep_simplify(store,net,'new-grad')
+    store.checkpoint()
+    sweep_hn_boards(store,net)
     boards=(("a16z","portfoliojobs.a16z.com","andreessen-horowitz"),("Sequoia","jobs.sequoiacap.com","sequoia-capital"),
         ("Lightspeed","jobs.lsvp.com","lightspeed"),("Kleiner Perkins","jobs.kleinerperkins.com","kleiner-perkins"),
-        ("GV","jobs.gv.com","gv"),("Bessemer","jobs.bvp.com","bessemer-ventures"))
+        ("GV","jobs.gv.com","gv"),("Bessemer","jobs.bvp.com","bessemer-ventures"),
+        ("Felicis","jobs.felicis.com","felicis"),("First Round","jobs.firstround.com","first-round-capital"))
     for label,host,board in boards:
         store.checkpoint()
         sid="consider:"+label; jobs=[]
@@ -370,6 +377,46 @@ def sweep_lists(store,net=None,*,include_internships=True):
             if e.reason=="paused":raise
             source_result(store,sid,jobs,error=e)
         except Exception as e: source_result(store,sid,jobs,error=e)
+
+
+HN_BOARDS='hn:boards'
+HN_INTERVAL=12*3600
+_HN_LINK=re.compile(r'https?://(jobs\.ashbyhq\.com|(?:job-)?boards(?:\.eu)?\.greenhouse\.io|jobs(?:\.eu)?\.lever\.co)/([A-Za-z0-9._-]{1,100})',re.I)
+
+
+def hn_board_links(text):
+    """Employer job boards linked from Hacker News hiring posts, as (prefix, slug)."""
+    found=set()
+    for host,slug in _HN_LINK.findall(html.unescape(text or '')):
+        host=host.lower()
+        if slug.lower() in {'embed','v1','jobs','api'}:continue
+        found.add((BOARD_PREFIX.get(host,'gh' if 'greenhouse' in host else 'lv'),slug))
+    return found
+
+
+def sweep_hn_boards(store,net):
+    """Twice a day, add employer boards linked from the latest "Who is hiring?" thread."""
+    row=store.db.execute("SELECT payload FROM sources WHERE id=?",(HN_BOARDS,)).fetchone()
+    try:previous=json.loads(row[0]) if row else {}
+    except (ValueError,TypeError):previous={}
+    if isinstance(previous.get('next_check'),(int,float)) and previous['next_check']>time.time():return 0
+    try:
+        stories=net.json('https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring&hitsPerPage=5')
+        thread=next(h for h in stories.get('hits',[]) if re.search(r'who is hiring',h.get('title',''),re.I))
+        item=net.json(f"https://hn.algolia.com/api/v1/items/{int(thread['objectID'])}")
+        boards={tuple(b) for b in previous.get('boards',[]) if isinstance(b,list) and len(b)==2}
+        for comment in (item.get('children') or [])[:2000]:
+            boards|=hn_board_links(comment.get('text') or '')
+        payload={'boards':sorted(boards)[:5000],'thread':int(thread['objectID']),'next_check':time.time()+HN_INTERVAL,'last_success':now()}
+        status,error=('ok','')
+    except Blocked as e:
+        if e.reason=='paused':raise
+        payload={**previous,'next_check':time.time()+3600};status,error='error',str(e)[:200]
+    except Exception as e:  # a network or format failure is recorded like any other source
+        payload={**previous,'next_check':time.time()+3600};status,error='error',type(e).__name__
+    store.db.execute("INSERT INTO sources VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,checked=excluded.checked,error=excluded.error,payload=excluded.payload",
+                     (HN_BOARDS,status,now(),error,json.dumps(payload)))
+    return len(payload.get('boards',[]))
 
 
 WORKDAY_PORTAL_SOURCE='portals:workday'

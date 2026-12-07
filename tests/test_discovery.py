@@ -81,7 +81,8 @@ def test_list_feed_failure_records_error_without_watermark(store):
         def json(self,*a,**k):raise TimeoutError()
         def fetch(self,*a,**k):raise TimeoutError()
     sweep_lists(store,Net())
-    assert store.db.execute("SELECT count(*) FROM sources WHERE status='error'").fetchone()[0]==8
+    # Two Simplify lists, eight portfolio boards and the Hacker News board finder.
+    assert store.db.execute("SELECT count(*) FROM sources WHERE status='error'").fetchone()[0]==11
     assert not (store.root/'last_list_sweep.txt').exists()
 
 
