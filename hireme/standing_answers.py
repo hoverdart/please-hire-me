@@ -357,6 +357,8 @@ def stay_connected(store, field):
 
 
 SOURCES = {
+    'handshake': r'[^;]{0,60}\bhandshake\b[^;]{0,40}',
+    'word of mouth': r'word[- ]of[- ]mouth\b[^;]{0,40}',
     'linkedin': r'linked ?in\b[^,;]{0,40}',
     'indeed': r'indeed(?:\.com)?\b[^,;]{0,40}',
     'company website': r'(?:(?:the )?(?:company|corporate|employer|our|(?!glassdoor|handshake|built ?in|wellfound|angel|simplify|ziprecruiter|monster|dice|google|github|levels|university|school|college)[A-Z][\w&.-]{0,30})(?:\'s)? )?(?:web ?site|careers? (?:page|site|website|portal))(?:\s*/\s*careers? (?:page|site))?(?: \([^)]{0,40}\))?',
@@ -365,6 +367,10 @@ SOURCES = {
 
 def _source_key(text):
     text = ' '.join(text.casefold().replace('the ', '').split())
+    if text == 'handshake':
+        return 'handshake'
+    if re.fullmatch(r'word[- ]of[- ]mouth', text):
+        return 'word of mouth'
     if 'linkedin' in text.replace(' ', ''):
         return 'linkedin'
     if 'indeed' in text:
@@ -394,7 +400,8 @@ def referral_source(store, field):
     if not options:
         if field.get('type') not in {'text', 'textarea'}:
             return None
-        names = {'linkedin': 'LinkedIn', 'indeed': 'Indeed', 'company website': 'Company website'}
+        names = {'handshake': 'Handshake', 'word of mouth': 'Word of mouth', 'linkedin': 'LinkedIn', 'indeed': 'Indeed',
+                 'company website': 'Company website'}
         return _answer(names[sources[0]], facts)
     for source in sources:
         value = _one(options, SOURCES[source])
@@ -407,11 +414,95 @@ def referral_source(store, field):
     return None
 
 
+PLACES = {
+    'bay area': r'bay area|palo alto|mountain view|menlo park|sunnyvale|san jose|santa clara|redwood city|san mateo|'
+                r'cupertino|berkeley|oakland|foster city|south san francisco|silicon valley',
+    'san francisco': r'san francisco|\bsf\b',
+    'los angeles': r'los angeles|\bla\b|santa monica|culver city|el segundo|irvine|pasadena|burbank|hawthorne|long beach',
+    'california': r'california|\bca\b|san diego|sacramento',
+    'new york': r'new york|\bnyc\b|manhattan|brooklyn',
+}
+_ANYWHERE = re.compile(r'anywhere|any (?:location|office|place)|no preference|open to (?:any|all)', re.I)
+
+
+def office_preference(store, field):
+    """Pick offices in the applicant's confirmed order. Never "which office are you applying for"."""
+    label = _label(field)
+    if (not re.search(r'\b(?:preferred|prefer|preference)\b.{0,40}\b(?:office|location|city|site)|'
+                      r'\bwhich (?:of our )?(?:office|location|site)s?(?:\(s\))?(?: location(?:s|\(s\))?)? '
+                      r'(?:are you|would you|do you) (?:most )?(?:interested|prefer|like)', label, re.I)
+            or re.match(r'(?:which|what) (?:office|location|site)s?\b[^?]*\bapplying\b', label, re.I)
+            or re.search(r'currently|reside|live\b|relocat|commut', label, re.I)):
+        return None
+    facts = _facts(store, 'office_preference')
+    if not facts:
+        return None
+    ranks = [part.strip() for part in facts['office_preference']['value'].split(',') if part.strip()]
+    options = [o for o in field.get('options', []) if not re.fullmatch(r'\s*other\b.*', o, re.I)]
+    if not field.get('options'):
+        return _answer(facts['office_preference']['value'], facts) if field.get('type') in {'text', 'textarea'} else None
+    from .answers import _multiple, choice_limit
+    limit = choice_limit(field)
+    chosen = []
+    for rank in ranks:
+        if _ANYWHERE.fullmatch(rank):
+            hits = [o for o in options if o not in chosen]
+        else:
+            pattern = PLACES.get(rank.casefold(), r'\b' + re.escape(rank) + r'\b')
+            hits = [o for o in options if re.search(pattern, o, re.I) and o not in chosen]
+        if not limit:
+            if len(hits) == 1 or (hits and _ANYWHERE.fullmatch(rank)):
+                return _answer(hits[0], facts)
+            if len(hits) > 1:
+                return None  # two offices for one rank: not the applicant's choice to invent
+            continue
+        for hit in hits:
+            if limit[1] is not None and len(chosen) >= limit[1]:
+                break
+            # "Anywhere" only fills the minimum a form requires; it is not a preference for each office.
+            if _ANYWHERE.fullmatch(rank) and len(chosen) >= limit[0]:
+                break
+            chosen.append(hit)
+    value = _multiple(field, chosen) if limit and chosen else None
+    return _answer(value, facts) if value else None
+
+
+def physical_requirements(store, field):
+    label = _label(field)
+    if not re.search(r'\b(?:physically )?able to perform (?:all )?(?:of )?(?:the )?(?:essential )?(?:physical )?'
+                     r'(?:functions|duties|requirements)\b', label, re.I):
+        return None
+    facts = _facts(store, 'physical_requirements', value='Yes')
+    if not facts:
+        return None
+    options = field.get('options', [])
+    if not options:
+        return _answer('Yes', facts) if field.get('type') in {'text', 'textarea'} else None
+    value = _one(options, r'yes')
+    return _answer(value, facts) if value else None
+
+
+def non_compete(store, field):
+    """Only a question about a non-compete alone; bundled agreements stay queued."""
+    label = _label(field)
+    if (not re.search(r'non.?compete', label, re.I)
+            or re.search(r'confidential|disclosure|patent|solicit|intellectual|\bIP\b|assignment|other agreement', label, re.I)):
+        return None
+    facts = _facts(store, 'non_compete', value='No')
+    if not facts:
+        return None
+    options = field.get('options', [])
+    if not options:
+        return _answer('I am not subject to a non-compete.', facts) if field.get('type') in {'text', 'textarea'} else None
+    value = _one(options, NO) or _one(options, r'not subject[^.]{0,60}|none')
+    return _answer(value, facts) if value else None
+
+
 def derived_answer(store, field, job):
     for rule in (debarment, family_health_care, referral, conflict_of_interest, government_relative, visa_holder,
                  math_competitions, act_score, standardized_test_type, strongest_language, weekly_hours, county,
                  embargoed_country, military_service, military_contacts, current_clearance, stay_connected,
-                 referral_source):
+                 referral_source, office_preference, physical_requirements, non_compete):
         answer = rule(store, field)
         if answer:
             return answer

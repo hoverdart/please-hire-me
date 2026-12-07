@@ -769,6 +769,10 @@ def selection_limit(label):
     """(fewest, most) choices a multi-select question asks for; None when it asks for one."""
     words={'two':2,'three':3,'four':4,'five':5}
     count=lambda text:int(words.get(text.casefold(),text))
+    span=re.search(r'\b(?:select|choose|pick)\s+(?:between\s+)?([1-9]|one|two|three|four|five)\s*(?:-|–|to|and)\s*([1-9]|two|three|four|five)\b',label,re.I)
+    if span:
+        low,high=(1 if span[1].casefold()=='one' else count(span[1])),count(span[2])
+        if low<=high:return low,high
     exact=re.search(r'\b(?:select|choose|pick)\s+(?:exactly\s+)?([2-9]|two|three|four|five)\b',label,re.I)
     if exact:return count(exact[1]),count(exact[1])
     most=re.search(r'\b(?:select|choose|pick)\s+up to\s+([1-9]|two|three|four|five)\b',label,re.I)
