@@ -1722,7 +1722,7 @@ def resolve(store, host, field, provider=None, context=None):
     context['field_context']=field_context(host,field,context)
     from .history_answers import derived_answer as history_derived_answer
     from .standing_answers import derived_answer as standing_derived_answer
-    from .application_preferences import (advertised_date_answers, advertised_schedule, advised_technical_preference,
+    from .application_preferences import (advertised_date_answers, advertised_schedule, advised_technical_preference, office_attendance,
                                           employer_application_terms, employer_relationship_disclosure,
                                           fixed_summer_program_dates,
                                           stale_internship_cohort, standard_acknowledgment)
@@ -1792,6 +1792,7 @@ def resolve(store, host, field, provider=None, context=None):
                   or advertised_date_answers(field,context,store.facts(),store.settings())
                   or fixed_summer_program_dates(field,context,store.facts())
                   or advertised_schedule(field,context,store.facts(),store.settings())
+                  or office_attendance(field,context,store.facts(),store.settings())
                   or advised_technical_preference(field,context,store.facts(),store.settings())
                   or _adult_or_permit_answer(store,field) or _combined_messaging_decline(store,field)
                   or _student_visa_answer(store,field,context)
