@@ -156,6 +156,55 @@ def stale_internship_cohort(field, job, facts, settings):
     return _answer(field, 'Yes', revisions, job)
 
 
+_BAY_AREA = (r'bay area|san francisco|\bsf\b|palo alto|mountain view|menlo park|sunnyvale|san jose|santa clara|'
+             r'redwood city|san mateo|cupertino|berkeley|oakland|foster city|south san francisco|silicon valley')
+
+
+def office_attendance(field, job, facts, settings):
+    """In-office or hybrid attendance questions, from confirmed onsite and advertised-schedule facts.
+
+    "Based in <place>" needs a confirmed location there; another named place needs
+    confirmed relocation. Relocation assistance, visas and commute stipends stay held.
+    """
+    label = ' '.join(field['label'].split()).rstrip(' *✱')
+    if not re.search(r'\b(?:hybrid|in[- ]office|in[- ]person|on[- ]?site|(?:in|from|out of) (?:our|the) (?:\w+ )?office)\b', label, re.I):
+        return None
+    if not re.search(r'\b(?:\d|one|two|three|four|five)\b(?:\s*(?:-|–|to|x)\s*\d)?\s*(?:x\s*)?(?:days?|times?)?\s*(?:a|per|each)\s*week'
+                     r'|\b(?:\d|one|two|three|four|five) days\b|\bfull[- ]time in\b|\bfive days a week\b', label, re.I):
+        return None
+    if not re.match(r'(?:are|would|can|could|will|do) you\b', label, re.I):
+        return None
+    if re.search(r'relocation (?:assistance|package|support)|visa|sponsor|stipend|reimburse|currently employed', label, re.I):
+        return None
+    revisions = _revisions(facts, 'onsite', 'advertised_work_schedule')
+    if not revisions:
+        return None
+    based = re.search(r'\b(?:based|located|living|live) (?:in|near) (?:the )?(.{2,60}?)(?: and | or |\?|,|$)', label, re.I)
+    named = re.search(r'\b(?:in|from|out of) (?:our |the )?(.{2,40}?) office\b', label, re.I)
+    place = (based or named)[1] if (based or named) else None
+    if place and re.fullmatch(r'(?:our|the|an?|this)?\s*(?:office)?', place.strip(), re.I):
+        place = None  # "in the office" names no place
+    if not place and re.search(_BAY_AREA, label, re.I):
+        place = re.search(_BAY_AREA, label, re.I)[0]
+    if place:
+        location = (facts.get('location') or {}).get('value', '') + ' ' + (facts.get('city') or {}).get('value', '')
+        bay = re.search(_BAY_AREA, place, re.I)
+        here = (bay and re.search(_BAY_AREA, location, re.I)) or re.search(re.escape(place.strip()), location, re.I)
+        if here:
+            revisions.update({key: facts[key]['revision'] for key in ('location', 'city') if key in facts})
+        elif based:
+            return None  # asks where you live now: only a confirmed location answers that
+        else:
+            moving = _revisions(facts, 'relocate')
+            if not moving:
+                return None
+            revisions.update(moving)
+    options = field.get('options', [])
+    value = _affirmative(field, r"yes(?:[,!.]?\s*(?:i am|i'm|i can|i would|absolutely|definitely)[^.]{0,80})?") if options else (
+        'Yes' if field.get('type') in {'text', 'textarea'} else None)
+    return _answer(field, value, revisions, job) if value else None
+
+
 def advertised_schedule(field, job, facts, settings):
     label = ' '.join(field['label'].split()).rstrip(' *✱')
     hours = re.fullmatch(r'Please confirm the number of hours per week you can work and be present in the office location specified '
