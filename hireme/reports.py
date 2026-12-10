@@ -396,6 +396,19 @@ def recover_reports(store):
                 for result in terminal.values():
                     outcome=result['outcome'];outcomes[outcome]=outcomes.get(outcome,0)+1
                 confirmed=outcomes.get('confirmed',0) if mode=='live' else 0
+                # An interrupted phase snapshot predates some or all browser
+                # events. Rebuild these stages from this run's durable evidence.
+                from collections import Counter
+                from .application_evidence import ats_for
+                by_ats=detail.setdefault('by_ats',{'discovered':None,'eligible':None})
+                by_ats['attempted']=Counter()
+                by_ats['confirmed']=Counter()
+                for job_id in started.keys() | terminal.keys():
+                    job=store.db.execute('SELECT url FROM jobs WHERE id=?',(job_id,)).fetchone()
+                    platform=ats_for(job[0]) if job else 'other'
+                    if job_id in started:by_ats['attempted'][platform]+=1
+                    if mode=='live' and terminal.get(job_id,{}).get('outcome')=='confirmed':
+                        by_ats['confirmed'][platform]+=1
                 detail.update(attempts=len(started),outcomes=outcomes,confirmed=confirmed,
                               prepared=outcomes.get('prepared',0) if mode=='prepare' else 0,
                               reason='Worker stopped before completing this batch; outcomes were recovered from saved application records.')

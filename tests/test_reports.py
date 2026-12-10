@@ -355,3 +355,22 @@ def test_terminal_outcome_supersedes_screening_hold_in_same_batch(store,job):
     assert 'pre-application holds: 0' in body
     assert 'Pre-application holds recorded this batch — no browser attempt' not in body
     assert body.count(job['url'])==1
+
+
+def test_interrupted_funnel_reconstructs_platform_counts_from_the_same_run(store, job):
+    import json
+    from hireme.reports import recover_reports
+    from hireme.util import now
+
+    run_id = 'interrupted-platform-counts'
+    before = {'mode': 'live', 'by_ats': {'discovered': {}, 'eligible': {'lever': 1},
+                                         'attempted': {}, 'confirmed': {}}}
+    store.db.execute('INSERT INTO runs VALUES(?,?,?,?,?,?)',
+                     (run_id, now(), now(), 'interrupted', 0, json.dumps(before)))
+    store.event('application_started', job['id'], {'run_id': run_id})
+    store.event('application_finished', job['id'], {'run_id': run_id, 'outcome': 'unknown'})
+    store.event('application_finished', job['id'], {'run_id': 'later', 'outcome': 'confirmed'})
+    assert recover_reports(store) == 1
+    detail = json.loads(store.db.execute('SELECT detail FROM runs WHERE id=?', (run_id,)).fetchone()[0])
+    assert detail['by_ats'] == {'discovered': {}, 'eligible': {'lever': 1},
+                                'attempted': {'lever': 1}, 'confirmed': {}}
