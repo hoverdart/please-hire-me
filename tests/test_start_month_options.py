@@ -57,3 +57,23 @@ def test_applicant_can_explicitly_approve_another_available_month(store,job):
     store.answer_question(question,'June 2030')
     answer=resolve(store,job['host'],field,context=context)
     assert answer['value']=='June 2030' and answer['provenance']['answer_id']==question
+
+
+@pytest.mark.parametrize('label', [
+    'When can you start the new role?',
+    'When is the earliest you would want to start working with us?',
+])
+def test_role_start_uses_the_confirmed_date_for_that_kind_of_posting(store, job, package, label):
+    from hireme.answers import validate_package
+    from hireme.util import digest
+
+    field = {'label': label, 'type': 'text', 'required': True, 'options': [], 'maxlength': -1}
+    store.put_facts({'internship_start': '2031-06-09', 'fulltime_start': '2032-09-13'})
+    for title, key in [('Engineering Intern', 'internship_start'), ('Engineer, New Grad', 'fulltime_start')]:
+        context = {**job, 'title': title}
+        answer = resolve(store, job['host'], field, context=context)
+        assert answer['provenance']['fact_key'] == key
+        package.update(answers=[answer], steps=[], facts_hash=digest(store.facts()))
+        validate_package(store, context, package)
+    with pytest.raises(Blocked):
+        resolve(store, job['host'], field, context={**job, 'title': 'Part-Time Engineer'})

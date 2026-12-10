@@ -10,7 +10,8 @@ from .field_context import (APPLICANT_VIDEO_LINK, DESIRED_TOTAL_COMPENSATION, EM
 from .answer_context import GENERIC_WORK_COUNTRY, employment_country_question, work_country_location, us_city_location
 
 # Bump when deterministic resolution changes so unattempted holds can recheck.
-AUTOMATIC_ANSWER_VERSION=50
+AUTOMATIC_ANSWER_VERSION=51
+ROLE_START_QUESTION = re.compile(r'(?:when can you start the new role|when is the earliest you would want to start working with us)[? *]*', re.I)
 PRIMARY_WORK_LOCATION = re.compile(r'where will you primarily be working from if hired[? *]*', re.I)
 INDUSTRY_YEARS_QUESTION = re.compile(r'how many years of industry experience do you have[? *]*', re.I)
 WRITING_SOURCE_VERSION = 4
@@ -1221,7 +1222,14 @@ def _finra_license_followup(label,context):
     return bool(previous and field_key(previous[-1]['field']['label'])=='finra_registered')
 
 
+def _role_start_key(context):
+    from .policy import employment_kind
+    return {'internship': 'internship_start', 'new-grad': 'fulltime_start'}.get(employment_kind(context))
+
+
 def _field_fact_key(store,label,context):
+    if ROLE_START_QUESTION.fullmatch(label.strip()):
+        return _role_start_key(context)
     key=field_key(label)
     if key in {'internship_start','internship_end'}:
         from .policy import employment_kind
@@ -1235,6 +1243,8 @@ def _field_fact_key(store,label,context):
 
 def _compatible_field(key, field, context=None):
     label=field['label']
+    if ROLE_START_QUESTION.fullmatch(label.strip()):
+        return key is not None and key == _role_start_key(context or {})
     if key=='location' and PRIMARY_WORK_LOCATION.fullmatch(label.strip()):
         location=(context or {}).get('location','')
         return bool(re.fullmatch(r'remote\s*[,;·-]?\s*(?:united states|usa?)',location.strip(),re.I))
