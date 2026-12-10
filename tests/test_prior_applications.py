@@ -1109,3 +1109,25 @@ def test_company_search_matches_exact_key_prefixes_from_an_index(store, monkeypa
     assert 'USING INDEX jobs_company' in plans, plans
     plan=' '.join(row[3] for row in store.db.execute('EXPLAIN QUERY PLAN SELECT DISTINCT company FROM jobs'))
     assert 'COVERING INDEX jobs_company' in plan, plan
+
+
+def test_mail_budget_leaves_room_for_another_role_in_a_checked_company(store, optiver, monkeypatch):
+    from hireme.worker import cycle
+
+    unsearched = {**optiver, 'id': 'unsearched', 'company': 'Example East',
+                  'url': 'https://job-boards.greenhouse.io/exampleeast/jobs/517'}
+    fresh = {**optiver, 'id': 'fresh', 'title': 'Platform Engineer Intern Summer 2027',
+             'url': 'https://job-boards.greenhouse.io/optiverus/jobs/518'}
+    store.upsert_job(unsearched)
+    store.upsert_job(fresh)
+    store.update_settings({'gmail_prior_applications': True, 'max_attempts_per_cycle': 1})
+    scores = {optiver['id']: 100, 'unsearched': 80, 'fresh': 60}
+    monkeypatch.setattr('hireme.worker.eligible', lambda job, *args: (scores[job['id']], {}))
+    service = Mailbox(optiver)
+    monkeypatch.setattr(prior, 'GmailClient', lambda _: SimpleNamespace(email='test@candidate.invalid', service=service))
+    result = cycle(store, Path('.'), discover=False, job_ids=list(scores), browser_factory=ReachedBrowser)
+    assert result['attempts'] == 1
+    assert result['confirmed'] == 0
+    assert [r[0] for r in store.db.execute("SELECT subject FROM events WHERE kind='fixture_browser_reached'")] == ['fresh']
+    assert all('Example East' not in request['q'] for request in service.lists)
+    assert prior.matches(store, optiver)

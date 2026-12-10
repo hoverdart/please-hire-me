@@ -131,6 +131,7 @@ def test_cycle_budget_is_code_not_prompt(store,job,package):
             return 'confirmed'
     result=cycle(store,Path('.'),discover=False,limit=7,browser_factory=FakeBrowser)
     assert result['confirmed']==7
+    assert result['by_ats']['confirmed']=={'lever':7}
     assert store.db.execute("SELECT count(*) FROM applications WHERE state='confirmed'").fetchone()[0]==7
 
 
@@ -511,6 +512,9 @@ def test_discovery_budget_leaves_cached_candidates_available_for_applications(st
     monkeypatch.setattr('hireme.worker.time.monotonic',lambda:clock[0])
     def lists(s,net):
         assert net.deadline==100+DISCOVERY_SECONDS
+        s.upsert_job(job)  # Rediscovery keeps the existing requisition identity.
+        s.upsert_job({**job,'id':'new-listing','url':job['url']+'-new','title':'Senior Pastry Chef',
+                      'description':'Senior full-time pastry chef.'})
         visited.append('lists');clock[0]=101+DISCOVERY_SECONDS
     monkeypatch.setattr('hireme.worker.sweep_lists',lists)
     def forbidden(*args,**kwargs):pytest.fail('Discovery exceeded its shared budget')
@@ -525,6 +529,7 @@ def test_discovery_budget_leaves_cached_candidates_available_for_applications(st
             assert not live;visited.append(j['id']);return 'prepared'
     result=cycle(store,Path('.'),live=False,limit=1,browser_factory=Reader)
     assert result['prepared']==1 and visited==['lists',job['id']]
+    assert result['discovered']==1 and result['by_ats']['discovered']=={'lever':1}
     assert result['shortfall']==0 and store.run_deadline is None
 
 

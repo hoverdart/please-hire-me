@@ -320,11 +320,23 @@ def skip_reason(store, job, settings=None):
     config = s['peer_coordination']
     if not config['enabled']:
         return None
+    return _posting_skip(store, job, s, _snapshots(store))
+
+
+def screening_filter(store, settings):
+    """Evaluate a bounded screening window against one view of the peer lists."""
+    if not settings['peer_coordination']['enabled']:
+        return None
     snapshots = _snapshots(store)
+    return lambda job: _posting_skip(store, job, settings, snapshots)
+
+
+def _posting_skip(store, job, settings, snapshots):
+    config = settings['peer_coordination']
     peers = set(config['nodes']) - {config['node']}
     if any(node not in snapshots for node in peers):
         return 'peer_unverified'
-    company = store.company(job.get('company') or '', s)
+    company = store.company(job.get('company') or '', settings)
     try:
         identities = {_identity(k) for k in application_history_keys(job['url'], job.get('_greenhouse_internal_job_id'))}
     except ValueError:
