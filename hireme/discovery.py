@@ -158,7 +158,7 @@ def source_result(store,sid,jobs=None,error=None):
         from .policy import listing_scope
         from .job_holds import hold,clear,safe_state,category,dependency,pending_write_jobs,UNCERTAIN_WRITE_REASONS
         pending_writes=pending_write_jobs(store)
-        scope_reasons={'seniority_mismatch','role_mismatch','internship_out_of_scope','fulltime_out_of_scope','parttime_out_of_scope'}
+        scope_reasons={'company_blocked','seniority_mismatch','role_mismatch','internship_out_of_scope','fulltime_out_of_scope','parttime_out_of_scope'}
         pending=iter(jobs);done=False
         while not done:
             started=time.monotonic()
@@ -178,6 +178,12 @@ def source_result(store,sid,jobs=None,error=None):
                         except Blocked as exclusion:
                             previous=store.db.execute('SELECT * FROM job_holds WHERE job_id=?',(key,)).fetchone()
                             if previous and previous['reason'] in UNCERTAIN_WRITE_REASONS:continue
+                            if exclusion.reason=='company_blocked':
+                                from .prior_applications import company_hold
+                                exclusion=company_hold(store,job)
+                            elif previous and previous['reason']=='prior_application_email':
+                                from .prior_applications import matches
+                                if matches(store,job):continue
                             saved=store.db.execute('SELECT status,reason FROM jobs WHERE id=?',(key,)).fetchone()
                             reason=exclusion.reason+(': '+exclusion.detail if exclusion.detail else '')
                             unchanged=(previous and previous['reason']==exclusion.reason

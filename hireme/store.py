@@ -774,7 +774,8 @@ class Store:
             if not identities.isdisjoint(application_history_keys(previous['url'],previous['internal_job_id'])):
                 raise Blocked('duplicate_or_uncertain','This requisition already has a recorded attempt under another link')
         ck=self.company(job["company"],s)
-        if ck in {self.company(x,s) for x in s["skip_companies"]+s["interview_companies"]}:
+        from .company_exclusions import excluded
+        if excluded(job,s):
             raise Blocked("company_blocked")
         all_active=self.application_history(s,('submitting','unknown','confirmed','awaiting_verification'))
         if application_id is not None:

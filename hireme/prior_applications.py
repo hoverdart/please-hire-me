@@ -302,6 +302,15 @@ def check_saved(store, job):
         raise Blocked('prior_application_email', 'Email indicates an earlier application for this role. Review Past applications in Connections before applying again.')
 
 
+def company_hold(store, job):
+    """A future company exclusion cannot supersede evidence for this posting."""
+    try:
+        check_saved(store, job)
+    except Blocked as receipt:
+        return receipt
+    return Blocked('company_blocked')
+
+
 def _scope(store, company):
     return store.company(company) if company else '*'
 

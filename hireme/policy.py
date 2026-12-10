@@ -3,7 +3,8 @@ from __future__ import annotations
 import re
 from datetime import date
 
-from .util import Blocked, company_normalizer
+from .util import Blocked
+from .company_exclusions import excluded
 
 # Bump when eligibility semantics change, independently of form/answer mapping.
 ELIGIBILITY_VERSION = 27
@@ -669,6 +670,7 @@ SEASONLESS_IDENTITIES={'job-boards.greenhouse.io','jobs.lever.co'}
 
 
 def listing_scope(job,s,*,metadata=False):
+    if excluded(job,s):raise Blocked('company_blocked')
     title=job.get('title','')
     clean=re.sub(r"member of technical staff|technical staff", "",title,flags=re.I)
     if SENIOR.search(clean): raise Blocked("seniority_mismatch")
@@ -783,10 +785,6 @@ def eligible(job,s,facts):
         minimum=verified_pay_minimum(job,"hour" if hourly else "year")
         if minimum is None: raise Blocked("compensation_unknown")
         if minimum<floor: raise Blocked("compensation_mismatch")
-    # Every pipeline uses the same exact/alias company policy.
-    norm=company_normalizer(s['company_aliases'])
-    if norm(job["company"]) in {norm(x) for x in s["skip_companies"]+s["interview_companies"]}:
-        raise Blocked("company_blocked")
     _check_required_technologies(desc,facts)
     score,evidence=fit_score(job,facts)
     if score<s["min_fit_score"]: raise Blocked("low_fit")

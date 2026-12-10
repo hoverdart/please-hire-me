@@ -35,6 +35,7 @@ def rescreen_scope(store,rows,settings):
     from .job_holds import hold,dependency,pending_write_jobs,UNCERTAIN_WRITE_REASONS
     from .ashby_guard import screening_snapshot
     from .policy import check_degree,listing_scope,eligible
+    from .prior_applications import company_hold, matches
     from .posting_inspection import needs_details
     from .retry_authorization import safe_state
     from .util import Blocked
@@ -50,13 +51,16 @@ def rescreen_scope(store,rows,settings):
                         or store.db.execute('SELECT 1 FROM job_decisions WHERE job_id=?',(job['id'],)).fetchone()):continue
                 previous=store.db.execute('SELECT category,reason,dependency FROM job_holds WHERE job_id=?',(job['id'],)).fetchone()
                 if job['id'] in pending or previous and previous['reason'] in UNCERTAIN_WRITE_REASONS:continue
-                if previous and previous['category']=='eligibility' and previous['dependency']==dependency(store,job,previous['category'],previous['reason']):continue
+                if previous and previous['reason']=='prior_application_email' and matches(store,job):continue
+                # A newly indexed receipt can supersede an unchanged employer exclusion.
+                if previous and previous['category']=='eligibility' and previous['reason']!='company_blocked' and previous['dependency']==dependency(store,job,previous['category'],previous['reason']):continue
                 try:
                     listing_scope(job,settings,metadata=True)
                     facts=store.facts()
                     if needs_details(job):check_degree(job,facts,title_only=True)
                     else:eligible(job,settings,facts)
                 except Blocked as error:
+                    if error.reason=='company_blocked':error=company_hold(store,job)
                     if previous and previous['reason']==error.reason and previous['dependency']==dependency(store,job,previous['category'],error.reason):continue
                     store.block(job['id'],error.reason,error.detail);hold(store,job,error.reason,error.detail,'screening')
                     counts[error.reason]=counts.get(error.reason,0)+1

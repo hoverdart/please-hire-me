@@ -1131,3 +1131,38 @@ def test_mail_budget_leaves_room_for_another_role_in_a_checked_company(store, op
     assert [r[0] for r in store.db.execute("SELECT subject FROM events WHERE kind='fixture_browser_reached'")] == ['fresh']
     assert all('Example East' not in request['q'] for request in service.lists)
     assert prior.matches(store, optiver)
+
+
+@pytest.mark.parametrize('receipt_first', [True, False])
+def test_exact_role_receipt_survives_later_company_hold_and_worker_report(store, job, monkeypatch, capsys, receipt_first):
+    from hireme import cli
+    from hireme.company_controls import skip_company
+    from hireme.discovery import source_result
+
+    received = {**job, 'company': 'Terranova', 'title': 'Berkeley AI Intern (Part-Time)'}
+    unrelated = {**job, 'id': digest('other-terranova'), 'url': job['url'] + '-other', 'company': 'Terranova'}
+    for row in (received, unrelated):
+        store.upsert_job(row)
+    def receive():
+        assert prior.ingest(store, mail(received, age=3 * 86400))
+        receipt = prior.matches(store, received)[0]
+        assert receipt['state'] == 'pending'
+        return receipt
+
+    if receipt_first:
+        original = receive()
+    skip_company(store, unrelated['id'])
+    if receipt_first:
+        assert dict(store.db.execute('SELECT job_id,reason FROM job_holds'))[received['id']] == 'prior_application_email'
+    source_result(store, 'fixture', [received, unrelated])
+    if not receipt_first:
+        original = receive()
+    monkeypatch.setattr('hireme.platform_browser.ConnectedBrowser',
+                        lambda *a: pytest.fail('A received or excluded role reached the browser'))
+    cli.main(['--data-dir', str(store.root), 'run', '--no-discovery', '--prepare-only'])
+    result = json.loads(capsys.readouterr().out)
+    assert result['attempts'] == result['confirmed'] == 0
+    assert dict(store.db.execute('SELECT job_id,reason FROM job_holds')) == {
+        received['id']: 'prior_application_email', unrelated['id']: 'company_blocked'}
+    assert prior.matches(store, received)[0] == original
+    assert not store.db.execute('SELECT 1 FROM applications').fetchone()
