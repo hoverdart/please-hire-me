@@ -12,10 +12,10 @@ def exclusion_names(company, url, aliases):
 
 
 def excluded(job, settings):
-    names = settings['skip_companies'] + settings['interview_companies']
+    names = settings.get('skip_companies', []) + settings.get('interview_companies', [])
     if not names:
         return False
-    aliases = settings['company_aliases']
+    aliases = settings.get('company_aliases', {})
     normalize = company_normalizer(aliases)
     blocked = {normalize(name) for name in names}
     return any(normalize(name) in blocked for name in exclusion_names(job['company'], job.get('url'), aliases))
