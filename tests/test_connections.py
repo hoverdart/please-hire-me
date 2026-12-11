@@ -110,3 +110,14 @@ def test_login_check_returns_cli_output(monkeypatch):
     from hireme import connections
     result = connections._cli_status([sys.executable, '-c', 'print(\'{"loggedIn": true}\')'], None)
     assert result.returncode == 0 and json.loads(result.stdout) == {'loggedIn': True}
+
+
+def test_schema_failures_name_the_rule_not_the_values():
+    from jsonschema import ValidationError, validate
+    from hireme.provider import schema_failure
+    schema = {'type': 'object', 'properties': {'answers': {'type': 'array', 'items': {'enum': ['Yes', 'No']}}}}
+    with pytest.raises(ValidationError) as caught:
+        validate({'answers': ['private applicant detail']}, schema)
+    failure = schema_failure(caught.value)
+    assert failure == {'validator': 'enum', 'schema_path': 'properties/answers/items/enum'}
+    assert 'private' not in json.dumps(failure)
