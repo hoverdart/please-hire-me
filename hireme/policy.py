@@ -10,7 +10,7 @@ ELIGIBILITY_VERSION = 27
 CITIZENSHIP_VERSION = 3
 SUMMER_SCOPE_VERSION = 15
 LOCATION_POLICY_VERSION = 6
-ROLE_SCOPE_VERSION = 14
+ROLE_SCOPE_VERSION = 15
 EMPLOYMENT_KIND_VERSION = 1
 
 LOCATIONS = {
@@ -314,7 +314,25 @@ def fit_score(job,facts):
 SOFTWARE_ROLE = (
     r'\bsoftware\s+(?:engineer\w*|develop\w*|intern\w*|research\w*|systems? validation\s+intern\w*)\b|\bswe\b|'
     r'\b(?:front[- ]?end|back[- ]?end|full[- ]?stack|platform)\s+(?:software\s+)?(?:engineer\w*|develop\w*|intern\w*)\b|'
-    r'\bengineer(?:ing)?\s+intern(?:ship)?\s*[-–:]\s*software(?=\s*(?:[,(\[]|$))'
+    r'\bengineer(?:ing)?\s+intern(?:ship)?\s*[-–:]\s*software(?=\s*(?:[,(\[]|$))|'
+    # Platform-named software roles: "Android Engineer Intern", "iOS Developer Intern".
+    r'\b(?:android|ios|mobile|web)\s+(?:app(?:lication)?\s+)?(?:engineer\w*|develop\w*)\b|'
+    # A backend title with up to two qualifiers: "Search Backend Infra Engineer".
+    r'\bback[- ]?end\s+(?:[a-z]+\s+){1,2}engineer\w*\b|'
+    # The software specialty given after the internship: "Intern, Embedded Software",
+    # "Summer 2027 Internship (Software)", "Development Program Intern - Software".
+    r'\bintern(?:ship)?\s*(?:[,–—:-]\s*|\(\s*)(?:embedded\s+)?software\s*\)?(?=\s*(?:[,(\[]|$))'
+)
+# Machine-learning titles beyond the words "machine learning": deep learning, ML
+# compilers and inference, model training and alignment, and AI/ML
+# infrastructure or systems engineering. Consulting, product, operations and
+# analyst roles that merely mention AI stay out.
+ML_ROLE_TITLES = (
+    r'\bdeep learning\b|\b(?:ml|ai)\s+compiler\w*\b|\bmodel alignment\b|\bpost-training\b|'
+    r'\b(?:ai|ml|ai/ml)(?:\s*(?:&|and|/)\s*cloud)?\s+'
+    r'(?:infrastructure|infra|systems?|inference|platform|performance)\b'
+    r'(?:\s+[a-z]+){0,2}?\s+(?:engineer\w*|intern\w*)\b|'
+    r'\b(?:ai|ml)\s+automation\s+engineer\w*\b'
 )
 TECHNICAL_RESEARCH = r'\b(?:software|computer science|machine learning|artificial intelligence|applied ai|ai for|deep learning|distributed systems|natural language|computer vision|llm|robotics)\b'
 
@@ -322,7 +340,7 @@ TECHNICAL_RESEARCH = r'\b(?:software|computer science|machine learning|artificia
 def _role_matches(job,roles,*,metadata=False):
     title=job.get('title','');description=job.get('description','')
     patterns={'software':SOFTWARE_ROLE,'developer':r'\bdeveloper\b',
-              'machine learning':r'\bmachine learning\b|\bml (?:engineer\w*|research\w*|intern\w*)\b|\b(?:ai|artificial intelligence) (?:engineer\w*|research\w*|scientists?|intern\w*)\b'}
+              'machine learning':r'\bmachine learning\b|\bml (?:engineer\w*|research\w*|intern\w*)\b|\b(?:ai|artificial intelligence) (?:engineer\w*|research\w*|scientists?|intern\w*)\b|'+ML_ROLE_TITLES}
     for role in roles:
         role=role.casefold()
         if role=='machine learning' and re.search(r'\bdata science intern\w*\b',title,re.I):
