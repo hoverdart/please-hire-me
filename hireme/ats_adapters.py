@@ -502,6 +502,52 @@ class ICIMSPostingAdapter(SingleStepAdapter):
         return frame_url(job['url']),None
 
 
+class WorkablePostingAdapter(SingleStepAdapter):
+    """Read the exact Workable requisition before opening its one-page form."""
+    version=1
+
+    @staticmethod
+    def _identity(job):
+        from urllib.parse import urlsplit
+        parsed=urlsplit(job['url'])
+        match=re.fullmatch(r'/(?:([A-Za-z0-9_-]{1,100})/)?j/([A-Z0-9]{6,20})(?:/apply)?/?',parsed.path)
+        if (not match or parsed.scheme!='https' or parsed.hostname!='apply.workable.com' or job['host']!='apply.workable.com'
+                or parsed.port not in (None,443) or parsed.username or parsed.password or parsed.fragment):
+            raise Blocked('posting_inspection_review','Inspect the Workable posting link')
+        return match.groups()
+
+    def navigation(self,job,*,checkpoint=None,deadline=None):
+        from urllib.error import HTTPError,URLError
+        from .net import Network
+        account,code=self._identity(job)
+        network=Network(checkpoint=checkpoint,deadline=deadline)
+        def read(url):
+            try:return network.json(url)
+            except HTTPError as error:
+                if error.code==404:return None
+                if error.code in {429,500,502,503,504}:raise Blocked('posting_fetch_failed','Workable posting read temporarily failed') from None
+                raise Blocked('posting_inspection_review','Workable posting read requires review') from None
+            except (URLError,TimeoutError):raise Blocked('posting_fetch_failed','Workable posting read did not complete') from None
+            except (ValueError,TypeError):raise Blocked('posting_inspection_review','Workable posting response is not recognized') from None
+        data=read(f'https://apply.workable.com/api/v2/accounts/{account}/jobs/{code}') if account else None
+        if data is None:
+            # A renamed account (or a link without one) still serves the
+            # requisition's own form; a missing form means it closed.
+            if read(f'https://apply.workable.com/api/v1/jobs/{code}/form') is None:
+                raise Blocked('expired_posting','The Workable posting is no longer published')
+            return job['url'],None
+        if not isinstance(data,dict) or data.get('shortcode')!=code or not isinstance(data.get('title'),str):
+            raise Blocked('posting_inspection_review','Workable requisition identity could not be verified')
+        if data.get('state')!='published':raise Blocked('expired_posting','The Workable posting is no longer published')
+        normalize=lambda value:re.sub(r'\s+',' ',html.unescape(value)).strip().casefold()
+        if normalize(data['title'])!=normalize(job['title']):raise Blocked('posting_changed_review','The employer posting title changed')
+        parts=[data['title']]
+        for key in ('description','requirements','benefits'):
+            if isinstance(data.get(key),str) and data[key].strip():parts.append(posting_html_text(data[key]))
+        if checkpoint:checkpoint()
+        return f'https://apply.workable.com/{account}/j/{code}/apply/','\n\n'.join(parts)[:100000]
+
+
 def adapter_for(job):
     if job['host'].casefold().endswith('.icims.com'):return ICIMSPostingAdapter()
     if job['host']=='careers.amd.com':
@@ -511,4 +557,5 @@ def adapter_for(job):
     if job['host']=='jobs.ashbyhq.com':return AshbyPostingAdapter()
     if job['host'] in {'jobs.lever.co','jobs.eu.lever.co'}:return LeverPostingAdapter()
     if job['host'].endswith('.myworkdayjobs.com'):return WorkdayPostingAdapter()
+    if job['host']=='apply.workable.com':return WorkablePostingAdapter()
     return SingleStepAdapter()
