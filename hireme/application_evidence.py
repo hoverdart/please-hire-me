@@ -27,6 +27,7 @@ def ats_for(url):
     if host=='jobs.ashbyhq.com':return 'ashby'
     if host=='greenhouse.io' or host.endswith('.greenhouse.io'):return 'greenhouse'
     if host.endswith('.myworkdayjobs.com'):return 'workday'
+    if host=='apply.workable.com':return 'workable'
     if host.endswith('.icims.com'):return 'icims'
     if host=='careers.amd.com':
         from .icims import identity

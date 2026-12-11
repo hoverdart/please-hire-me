@@ -12,12 +12,16 @@ MAX_ATTEMPTS=20
 # one live attempt per cycle until its first verified submission. Lever's
 # final request is granted only after a person completes its CAPTCHA, and
 # Workday's final operation is journaled and read back before confirmation.
-PROBATION={'lever','workday'}
+# Workable runs on the adaptive UI executor: its final request must return a
+# new application for this posting beside a fresh visible receipt.
+PROBATION={'lever','workday','workable'}
 PROBATION_ATTEMPTS=1
 
 
 def _method(ats):
-    return 'verified_ui_application_readback' if ats=='workday' else 'native_ats_acknowledgement'
+    if ats=='workday':return 'verified_ui_application_readback'
+    if ats=='workable':return 'adapter_confirmation'
+    return 'native_ats_acknowledgement'
 
 
 def _proofs(store,scope):
@@ -75,7 +79,7 @@ def code_fingerprint():
 def commission(store, stage):
     if stage not in {'dry_run','controlled','restricted'}:raise ValueError('Choose a rollout stage')
     settings=store.settings();scope=settings['allowed_application_ats']
-    if not scope or set(scope)-{'lever','ashby','greenhouse','workday'}:raise ValueError('Restrict applications to Lever, Ashby, Greenhouse and/or Workday first')
+    if not scope or set(scope)-{'lever','ashby','greenhouse','workday','workable'}:raise ValueError('Restrict applications to Lever, Ashby, Greenhouse, Workday and/or Workable first')
     if store.missing_setup() or not settings['onboarding_complete']:raise ValueError('Complete applicant setup first')
     proofs={};pending=[]
     if stage=='restricted':

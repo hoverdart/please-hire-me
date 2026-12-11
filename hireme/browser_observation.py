@@ -48,16 +48,21 @@ OBSERVE = r"""({controlsSelector,actionsSelector}) => {
  };
  const ref=e=>({id:e.id||'',name:e.getAttribute('name')||'',tag:e.tagName.toLowerCase(),
    automation:e.getAttribute('data-automation-id')||''});
+ // Workable icons carry this fallback sentence inside their SVG markup.
  function text(node){if(!node)return '';const copy=node.cloneNode(true);
    copy.querySelectorAll('input,textarea,select,button,[role=combobox],[role=checkbox],[role=radio]').forEach(n=>n.remove());
-   return clean(copy.textContent);}
+   return clean(copy.textContent.replace(/SVGs not supported by this browser\.?/g,' '));}
  function labelled(e){return clean(e.getAttribute('aria-label')||
-   (e.getAttribute('aria-labelledby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' ')||
+   (e.getAttribute('aria-labelledby')||'').split(/\s+/).map(id=>(document.getElementById(id)?.textContent||'').replace(/SVGs not supported by this browser\.?/g,' ')).join(' ')||
    Array.from(e.labels||[]).map(text).join(' '));}
  function wrapper(e){return e.closest('[data-automation-id^="formField"],.field,.field-wrapper,[data-field-path],[class*=application-question]');}
  function label(e){const field=wrapper(e);
    const workday=field?.matches('[data-automation-id^="formField"]')?text(field.querySelector('label')||field.querySelector('legend')):'';
-   return workday||clean(Array.from(e.labels||[]).map(text).join(' '))||labelled(e)||text(field?.querySelector('label'))||
+   const own=clean(Array.from(e.labels||[]).map(text).join(' '));
+   // A drop zone's "Choose file" button label does not name the document;
+   // its aria-labelledby name ("Resume Choose file") does, less that button.
+   const generic=e.type==='file'&&/^(?:choose|select|upload|attach|browse)(?: an?| your)? files?$/i.test(own);
+   return workday||(generic?clean(labelled(e).split(own).join(' ')):own)||labelled(e)||own||text(field?.querySelector('label'))||
    text(e.closest('fieldset')?.querySelector('legend'))||e.getAttribute('placeholder')||'';}
  function history(e){
    const fkit=n=>n.closest('[data-fkit-id]')?.getAttribute('data-fkit-id')||n.id||'';
@@ -147,6 +152,9 @@ OBSERVE = r"""({controlsSelector,actionsSelector}) => {
      indices=group.map(n=>controls.indexOf(n));choices=group.map(n=>labelled(n)||clean(n.innerText)||n.value);
      native=group.map(n=>n.value||n.getAttribute('data-value')||clean(n.innerText));
      title=text(root?.querySelector('legend'))||labelled(root||e)||title;
+     // Workable names each radio "<question> YES"; keep only the option.
+     const stem=clean(title).replace(/^[✱*]\s*/,'');
+     if(stem&&choices.length>1&&choices.every(c=>c.startsWith(stem+' ')))choices=choices.map(c=>clean(c.slice(stem.length)));
      required=required||group.some(n=>n.required||n.getAttribute('aria-required')==='true');
      value=group.filter(n=>n.checked||n.getAttribute('aria-checked')==='true').map(n=>choices[group.indexOf(n)]).join('; ');
    }else if(type==='checkbox'){
