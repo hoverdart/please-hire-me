@@ -7,12 +7,13 @@ and a separate model review, or the confirmed line is used unchanged.
 from __future__ import annotations
 
 import calendar
+import copy
 from collections import Counter
 import hashlib
 import json
 import re
 
-from .resume_styles import display_link, link_target, render_resume, style_from_reference, validate_style
+from .resume_styles import bullet_lines, display_link, link_target, render_resume, style_from_reference, validate_style
 from .util import Blocked, digest, now, private_dir, safe_document, write_private_blob
 
 FORMAT_VERSION = 4
@@ -21,7 +22,9 @@ RESUME_FACT_KEYS = (*CONTACT_KEYS, 'skills')
 STOP_WORDS = {'and', 'the', 'with', 'for', 'our', 'you', 'your', 'will', 'from', 'that', 'this', 'have', 'work', 'role',
               'are', 'who', 'able', 'such', 'they', 'their', 'using', 'used', 'well', 'team', 'teams', 'into', 'more',
               'other', 'including', 'about', 'what', 'when', 'help', 'across', 'within', 'also', 'not', 'but', 'all'}
-MAX_REWRITE_LINES = 24
+MAX_REWRITE_LINES = 48
+# A last printed line under this share of the width reads as a stray word or two.
+ORPHAN_FRACTION = 0.3
 # Applicant request (2026-12-11): resumes a strict recruiter would pass for any
 # posting. Strength comes from wording and emphasis. Every claim still comes
 # from the confirmed line, and the source check and independent review below
@@ -41,8 +44,11 @@ REWRITE_INSTRUCTIONS = (
     'in the first half of the bullet.\n'
     '3. Keep every number, metric, tool, name, scope and outcome exactly as confirmed. When the line states a result, end on '
     'it (for example "..., reducing latency 40%").\n'
-    '4. Cut filler, hedges, adjectives, first-person pronouns and needless articles. One sentence of about 12 to 24 words, '
-    'never longer than the confirmed line needs.\n'
+    '4. Cut filler, hedges, vague adjectives and first-person pronouns, but keep the articles natural English needs '
+    '("built a harness", not "built harness"). Join related clauses with a semicolon or a participle rather than starting '
+    'a second sentence. When a line has max_characters, its printed form ends on a nearly empty line: rewrite it within '
+    'that many characters by trimming the least important descriptive detail, keeping its strongest results and numbers. '
+    'Otherwise never make the line longer than the confirmed line.\n'
     '5. Use the posting\'s term for something only when it names exactly what the confirmed line states. Never borrow a '
     'skill, tool, domain, responsibility, team size, ownership level or result from the posting or anywhere else.\n'
     '6. Never add numbers, technologies, employers, outcomes, seniority or skills, and never inflate ("expert", '
@@ -221,7 +227,7 @@ def assemble(sources):
                                    'url': values.get('url') if kind == 'project' else None,'heading_link':heading_link})
             explanation.append({'source_id': row['id'], 'section': actual_section, 'heading': heading,
                 'matched_terms': relevance[row['id']],
-                'lines': [{'text': line, 'selected': i in chosen, 'matched': matched(line),
+                'lines': [{'text': line, 'selected': i in chosen, 'matched': matched(line), 'score': scores[i],
                            'reason': ('Matches the posting: ' + ', '.join(matched(line)[:8]) if matched(line) and i in chosen else
                                       'Kept in confirmed order to fill this role' if i in chosen else
                                       f'Left out: the style keeps {limit} lines per role and others matched the posting more closely')}
@@ -259,35 +265,89 @@ def assemble(sources):
     return {'name': name.upper() if reference else name, 'contact': contact, 'sections': sections, 'explanation': explanation}
 
 
+FIT_PROTECTED_BULLETS = 2
+
+
+def _line_value(line):
+    # Posting relevance (title terms weigh more), plus coverage of terms no other kept line shows.
+    return line.get('score', len(line.get('matched', ())))
+
+
 def _fit(content, style):
-    """Fit measured layouts by dropping the least useful complete lines first."""
+    """Fit measured layouts by dropping the least useful complete evidence, then refill freed space.
+
+    Lines are tracked by position, so confirmed and rewritten wording fit the same way.
+    Each role keeps its first two most relevant bullets until every weaker extra line
+    and every weaker whole project or research entry is gone.
+    """
     if style['template']!='reference' or not content['explanation']:return render_resume(content,style)
     explanation={item['source_id']:item for item in content['explanation']}
+    order=[(key,list(entries)) for key,entries in content['sections']]
+    slots={}
+    for key,entries in order:
+        for entry in entries:
+            if not entry['bulleted']:continue
+            chosen=[line for line in explanation[entry['source_id']]['lines'] if line['selected']]
+            if len(chosen)!=len(entry['lines']):return render_resume(content,style)
+            slots[id(entry)]={'section':key,'entry':entry,'pairs':list(zip(chosen,entry['lines'])),
+                              'kept':[True]*len(chosen),'shown':True}
+
+    def apply():
+        for slot in slots.values():
+            slot['entry']['lines']=[text for (_,text),keep in zip(slot['pairs'],slot['kept']) if keep]
+        content['sections']=[(key,shown) for key,shown in
+                             ((key,[entry for entry in entries if id(entry) not in slots or slots[id(entry)]['shown']]) for key,entries in order)
+                             if shown]
+
+    def candidates():
+        kept=[line for slot in slots.values() if slot['shown'] for (line,_),keep in zip(slot['pairs'],slot['kept']) if keep]
+        occurrences=Counter(term for line in kept for term in line['matched'])
+        value=lambda line:_line_value(line)+2*sum(occurrences[term]==1 for term in line['matched'])
+        shown=Counter(slot['section'] for slot in slots.values() if slot['shown'])
+        options=[]
+        for slot in slots.values():
+            if not slot['shown']:continue
+            lines=[(index,line) for index,((line,_),keep) in enumerate(zip(slot['pairs'],slot['kept'])) if keep]
+            if len(lines)>1:
+                protected={index for index,_ in sorted(lines,key=lambda pair:(-value(pair[1]),pair[0]))[:FIT_PROTECTED_BULLETS]}
+                for index,line in lines:
+                    tier=1 if index in protected else 0
+                    options.append(((tier,value(line),-index),('line',slot,index)))
+            if slot['section'] in {'projects','research'} and shown[slot['section']]>1:
+                options.append(((0,sum(value(line) for _,line in lines),0),('entry',slot,None)))
+        return options
+
+    def toggle(action,state):
+        kind,slot,index=action
+        if kind=='entry':slot['shown']=state
+        else:slot['kept'][index]=state
+        apply()
+
+    removed=[]
     while True:
-        try:return render_resume(content,style)
+        try:
+            result=render_resume(content,style)
+            break
         except Blocked as error:
             if error.reason!='resume_too_long':raise
-            selected=[line for item in explanation.values() for line in item['lines'] if line['selected']]
-            occurrences=Counter(term for line in selected for term in line['matched'])
-            removable=[]
-            for section, entries in content['sections']:
-                for entry in entries:
-                    if not entry['bulleted']:continue
-                    item=explanation[entry['source_id']]
-                    if len(entry['lines'])>1:
-                        for index,line in enumerate(item['lines']):
-                            if line['selected']:
-                                unique=sum(occurrences[term]==1 for term in line['matched'])
-                                removable.append(((0,unique,len(line['matched']),-index),entries,entry,[line]))
-                    elif section in {'projects','research'} and len(entries)>1:
-                        lines=[line for line in item['lines'] if line['selected']]
-                        removable.append(((1,item['matched_terms'],0,0),entries,entry,lines))
-            if not removable:raise
-            (kind,*_),entries,entry,lines=min(removable,key=lambda item:item[0])
-            if kind:entries.remove(entry)
-            else:entry['lines'].remove(lines[0]['text'])
-            for line in lines:
+            options=candidates()
+            if not options:raise
+            key,action=min(options,key=lambda option:option[0])
+            toggle(action,False)
+            removed.append((key,action))
+    # Refill: the last cut may have freed more than the overflow needed.
+    for _,action in sorted(removed,key=lambda item:(-item[0][1],item[0][0])):
+        toggle(action,True)
+        try:
+            result=render_resume(content,style)
+        except Blocked as error:
+            if error.reason!='resume_too_long':raise
+            toggle(action,False)
+    for slot in slots.values():
+        for (line,_),keep in zip(slot['pairs'],slot['kept']):
+            if not (keep and slot['shown']):
                 line.update(selected=False,reason='Left out to fit the measured page; higher-relevance evidence was kept')
+    return result
 
 
 def _grounded_rewrite(original, rewritten, entry_text):
@@ -332,7 +392,12 @@ def rewrite(store, sources, content, provider=None):
     for source_id, entry in entries.items():
         for index, line in enumerate(entry['lines']):
             if len(targets) < MAX_REWRITE_LINES:
-                targets.append({'id': f'{source_id}:{index}', 'role': entry['heading'], 'confirmed_line': line})
+                target = {'id': f'{source_id}:{index}', 'role': entry['heading'], 'confirmed_line': line}
+                printed, last = bullet_lines(line, sources['style'])
+                if printed > 1 and last < ORPHAN_FRACTION:
+                    # Ending one printed line earlier removes a near-empty line; leave a small safety margin.
+                    target['max_characters'] = int(len(line) * (printed - 1) / (printed - 1 + last)) - 4
+                targets.append(target)
     record = lambda status, detail='': {'status': status, 'detail': detail, 'lines': []}
     if not targets:
         return record('nothing_to_rewrite')
@@ -359,6 +424,8 @@ def rewrite(store, sources, content, provider=None):
                 continue
             row = history.get(target['id'].rsplit(':', 1)[0])
             refusal = _grounded_rewrite(target['confirmed_line'], text, json.dumps(row['values']) if row else '')
+            if not refusal and bullet_lines(text, sources['style'])[0] > bullet_lines(target['confirmed_line'], sources['style'])[0]:
+                refusal = 'prints on more lines than the confirmed line'
             if refusal:
                 results.append({'id': target['id'], 'original': target['confirmed_line'], 'proposed': text, 'used': False,
                                 'reason': 'Source check: ' + refusal})
@@ -403,16 +470,17 @@ def generate(store, job, provider=None):
         validate(store, job, document)
         return document
     content = assemble(sources)
-    if sources['style']['template']=='reference':
-        data,text,_ = _fit(content,sources['style'])
-    else:
-        data,text = render(content,sources['style'])
+    confirmed = copy.deepcopy(content)
+    # Rewrite every selected line first, then fit the page with the wording that will be printed.
     rewriting = rewrite(store, sources, content, provider) if sources['rewrite'] else {'status': 'not_enabled', 'detail': '', 'lines': []}
-    if rewriting['status']=='rewritten':
-        try:data,text=render(content,sources['style'])
-        except Blocked as error:
-            if error.reason not in {'resume_too_long','resume_font_unsupported','resume_render_failed'}:raise
-            rewriting={'status':'kept_confirmed_lines','detail':f'The rewritten PDF failed validation ({error.reason}).','lines':[]}
+    try:
+        data,text,_ = _fit(content,sources['style'])
+    except Blocked as error:
+        if rewriting['status']!='rewritten' or error.reason not in {'resume_too_long','resume_font_unsupported','resume_render_failed'}:raise
+        rewriting={**rewriting,'status':'kept_confirmed_lines','detail':f'The rewritten PDF failed validation ({error.reason}).',
+                   'lines':[{**line,'used':False} for line in rewriting['lines']]}
+        content = confirmed
+        data,text,_ = _fit(content,sources['style'])
     checksum = hashlib.sha256(data).hexdigest()
     with store.transaction():
         store.checkpoint()

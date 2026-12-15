@@ -220,11 +220,12 @@ def _entry_block(entry, style, styles, width):
     for line in entry.get('lines', []):
         markup=escape(line)
         if entry.get('bulleted'):
-            if reference:markup=METRIC.sub(lambda match:'<b>'+match[0]+'</b>',markup)
+            markup=_bullet_markup(line,reference)
             lines.append(Paragraph(markup,styles['bullet'],bulletText='•'))
         else:
             if reference:
-                markup=re.sub(r'^[A-Za-z /&-]{2,30}:',lambda match:'<b>'+match[0]+'</b>',markup)
+                # The markup is already escaped, so "Systems & Infra:" arrives as "Systems &amp; Infra:".
+                markup=re.sub(r'^(?:[A-Za-z /-]|&amp;){2,30}:',lambda match:'<b>'+match[0]+'</b>',markup)
             lines.append(Paragraph(markup,styles['body']))
     return block + lines[:1], lines[1:]
 
@@ -245,6 +246,36 @@ def plain_text(content, style=None):
     return [part for part in parts if part]
 
 
+def _contact_lines(values, markup, style, width):
+    """One contact line, or two balanced lines broken between items, never inside one or after a separator."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+    measure = lambda items: stringWidth(' | '.join(items), style.fontName, style.fontSize)
+    if len(values) < 2 or measure(values) <= width - 2:
+        return ' | '.join(markup)
+    split = min(range(1, len(values)), key=lambda index: max(measure(values[:index]), measure(values[index:])))
+    return ' | '.join(markup[:split]) + '<br/>' + ' | '.join(markup[split:])
+
+
+def _bullet_markup(line, reference):
+    markup = escape(line)
+    return METRIC.sub(lambda match: '<b>' + match[0] + '</b>', markup) if reference else markup
+
+
+def bullet_lines(text, style):
+    """How many printed lines a bullet takes and how full its last line is (0-1), measured exactly as rendered."""
+    from reportlab.platypus import Paragraph
+    style = validate_style(style)
+    bullet = _styles(style)['bullet']
+    width = 612 - 2 * float(style['margin'])
+    paragraph = Paragraph(_bullet_markup(text, style['template'] == 'reference'), bullet, bulletText='•')
+    paragraph.wrap(width, 10 ** 6)
+    lines = paragraph.blPara.lines or [(width, [])]
+    last = lines[-1]
+    extra = last[0] if isinstance(last, tuple) else last.extraSpace
+    usable = width - bullet.leftIndent
+    return len(lines), max(0.0, min(1.0, 1 - extra / usable))
+
+
 def render_resume(content, style):
     """Build the PDF, then prove every confirmed string is present, selectable and in order."""
     from pypdf import PdfReader
@@ -262,7 +293,7 @@ def render_resume(content, style):
         target = link_target(value) if re.search(r'@|\.[a-z]{2,}', value, re.I) and not re.search(r'\s', value) else None
         contact.append(f'<link href="{escape(target, quote=True)}">{escape(value)}</link>' if target else escape(value))
     if contact:
-        story.append(Paragraph(' | '.join(contact), styles['contact']))
+        story.append(Paragraph(_contact_lines(content['contact'], contact, styles['contact'], width), styles['contact']))
     for key, entries in content['sections']:
         # A section heading never sits alone at the foot of a page.
         title = 'Technical Skills' if key=='skills' and style['template']=='reference' else SECTION_TITLES.get(key,key)
