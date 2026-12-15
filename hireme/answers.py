@@ -197,6 +197,9 @@ def field_key(label):
     if re.fullmatch(r'if given a return offer(?: \(not guaranteed\))?,? what year would you be able to start',label):return 'fulltime_start'
     if re.fullmatch(r'(?:what is your )?(?:earliest (?:available )?start(?: date)?|available start date|start date availability)',label):return 'earliest_start'
     if re.fullmatch(r'what is the earliest date you are available to start (?:this|the) (?:position|role|job)',label):return 'earliest_start'
+    if re.fullmatch(r'when can you start(?: (?:the|this) (?:new )?(?:role|position|job))?'
+                    r'|when (?:are you|would you be) available to start(?: (?:the|this) (?:role|position|job))?'
+                    r'|when is the earliest you (?:would (?:want|like) to|could|can) start(?: working(?: with us)?)?',label):return 'earliest_start'
     if re.search(r'\bhigh school\b',label):
         # "Month and year" asks for the confirmed month, not only its year.
         if re.search(r'graduat',label) and re.search(r'\bmonth\b',label) and re.search(r'\byear\b',label):return 'high_school_graduation'

@@ -170,3 +170,11 @@ def test_date_picker_needs_a_full_confirmed_date():
     assert workable.needs_full_date('MM/DD/YYYY', 'May 2027')
     assert not workable.needs_full_date('MM/DD/YYYY', '05/24/2027')
     assert not workable.needs_full_date(None, 'May 2027')
+
+
+@pytest.mark.parametrize('label', ['When can you start the new role?', 'When is the earliest you would want to start working with us?',
+                                   'When can you start?', 'When are you available to start?'])
+def test_general_start_questions_use_the_confirmed_earliest_start(label):
+    from hireme.answers import field_key
+    assert field_key(label) == 'earliest_start'
+    assert field_key('When can you start the internship?') == 'internship_start'
