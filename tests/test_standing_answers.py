@@ -134,8 +134,8 @@ def test_criminal_wording_is_never_a_debarment_answer(facts):
 
 def test_netsmart_client_wording_uses_the_customer_fact(store):
     from hireme.application_preferences import employer_relationship_disclosure
-    store.put_facts({'current_employer_without_customer_relationships': 'Foundation Industries'})
-    store.put_history_entry('employment', {'organization': 'Foundation Industries', 'title': 'Engineer', 'start': '2025-01',
+    store.put_facts({'current_employer_without_customer_relationships': 'Fixture Fabrication Works'})
+    store.put_history_entry('employment', {'organization': 'Fixture Fabrication Works', 'title': 'Engineer', 'start': '2025-01',
                                            'current': True}, source='user', confirmed=True)
     job = posting(store, 'Netsmart')
     question = field('Are you currently employed by any organization that is a client or customer of Netsmart?*')
