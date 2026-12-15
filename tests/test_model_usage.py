@@ -68,6 +68,9 @@ def test_failure_diagnostics_link_request_without_provider_text_or_sources(store
     detail=json.loads(failure['detail'])
     expected={'returncode':code,'is_error':is_error}
     if subtype!='private-provider-text':expected['subtype']=subtype
+    if reason=='provider_invalid_output':
+        # The broken rule in our own schema is recorded; the model's values are not.
+        expected['schema']={'validator':'additionalProperties','schema_path':'additionalProperties'}
     assert detail=={'reason':reason,'cli':expected}
     assert 'private-' not in failure['detail']
 
