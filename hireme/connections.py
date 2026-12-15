@@ -1,7 +1,9 @@
 """Applicant-specific provider credentials. Never return secrets to the dashboard."""
 from __future__ import annotations
 import json
+import os
 import shutil
+import signal
 import subprocess
 from .util import atomic_json, private_dir, Blocked
 
@@ -26,6 +28,30 @@ def api_key(store,provider):
     return key
 
 
+# A login check can refresh the subscription token. On a loaded Pi that took
+# over 10 seconds; killing it then left the rotated token in an unrenamed temp
+# file, and the next refresh signed the CLI out. Give it time, then ask it to
+# stop before forcing it.
+LOGIN_CHECK_SECONDS=60
+LOGIN_STOP_SECONDS=15
+
+
+def _cli_status(args,env):
+    process=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                             text=True,env=env,start_new_session=True)
+    try:stdout,stderr=process.communicate(timeout=LOGIN_CHECK_SECONDS)
+    except subprocess.TimeoutExpired:
+        try:os.killpg(process.pid,signal.SIGTERM)
+        except ProcessLookupError:pass
+        try:process.communicate(timeout=LOGIN_STOP_SECONDS)
+        except subprocess.TimeoutExpired:
+            try:os.killpg(process.pid,signal.SIGKILL)
+            except ProcessLookupError:pass
+            process.communicate()
+        raise
+    return subprocess.CompletedProcess(args,process.returncode,stdout,stderr)
+
+
 def status(store,verify=False):
     s=store.settings();provider=s['provider'];result={'provider':provider,'model':s['provider_model'],'ready':False}
     if provider.endswith('-api'):
@@ -40,7 +66,7 @@ def status(store,verify=False):
         from .provider import cli_env
         args=[binary,'auth','status'] if provider=='claude-cli' else [binary,'login','status']
         try:
-            r=subprocess.run(args,capture_output=True,text=True,timeout=10,env=cli_env())
+            r=_cli_status(args,cli_env())
             if provider=='claude-cli':
                 data=json.loads(r.stdout);ready=not r.returncode and isinstance(data,dict) and data.get('loggedIn') is True and data.get('authMethod')=='claude.ai' and not data.get('apiKeySource') and data.get('subscriptionType') in ('pro','max','team','enterprise')
             else:ready=not r.returncode and 'chatgpt' in (r.stdout+r.stderr).casefold()

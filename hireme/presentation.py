@@ -177,6 +177,7 @@ def actionable_question_sql(alias='q', allowed_ats=()):
         'lever':"excluded.host IN ('jobs.lever.co','jobs.eu.lever.co')",
         'workday':"excluded.host LIKE '%.myworkdayjobs.com'",
         'icims':"(excluded.host LIKE '%.icims.com' OR excluded.host='careers.amd.com')",
+        'workable':"excluded.host='apply.workable.com'",
     }
     if 'other' in allowed_ats:
         hosts['other']='NOT ('+' OR '.join(hosts.values())+')'

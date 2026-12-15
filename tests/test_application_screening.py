@@ -636,6 +636,13 @@ def test_mandatory_dates_must_fit_the_confirmed_window(description):
     ('Software Engineering Co-op', 'Build robotics software.', False),
     ('Fall Software Engineering Intern', 'Build robotics software.', False),
     ("Software Engineering Intern '26", 'Build robotics software.', False),
+    ('Software Engineering Intern', 'Graduating in Spring 2027 with the goal of starting full-time after graduation.', True),
+    ('Software Engineering Intern', 'Graduation date in Fall 2027 or Spring 2028. Build robotics software.', True),
+    ('Software Engineering Intern', 'Graduating in Spring 2028. This is a Fall 2026 internship.', False),
+    ('Software Engineering Summer Intern', 'Build robotics software.', True),
+    ('Summer Software Engineering Intern', 'Applications open for Summer 2026.', False),
+    ('Summer 2026 Software Engineering Intern', 'Build robotics software.', False),
+    ('Summer/Fall Software Engineering Intern', 'Build robotics software.', False),
 ])
 def test_seasonless_internships_count_only_when_opted_in_and_no_term_is_named(title,description,expected):
     from hireme.config import DEFAULTS
@@ -656,3 +663,15 @@ def test_seasonless_preference_changes_the_scope_hold_dependency(store,job):
     before=dependency(store,job,'eligibility','internship_out_of_scope')
     store.update_settings({'seasonless_internships':True})
     assert dependency(store,job,'eligibility','internship_out_of_scope')!=before
+
+
+@pytest.mark.parametrize('description', [
+    'Must be available for a 3-month on-site internship in the summer of 2027.',
+    'Internships are available to start between winter of 2026 and summer of 2027.',
+])
+def test_summer_of_2027_in_the_posting_is_a_summer_2027_internship(description):
+    from hireme.config import DEFAULTS
+    from hireme.policy import listing_scope
+    settings={**DEFAULTS,'seniority':['part-time','summer-internship']}
+    job={'title':'Software Engineering Intern','description':description,'company':'Acme','location':'San Francisco, CA','source':'fixture'}
+    assert listing_scope(job,settings)==('internship',True)

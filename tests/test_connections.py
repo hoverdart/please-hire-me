@@ -80,7 +80,44 @@ def test_bad_limits_and_model_rejected(store):
 @pytest.mark.parametrize('payload', [None, [], 'unexpected', 42, True, {'loggedIn': True, 'authMethod': 'api-key'}])
 def test_unexpected_cli_login_response_is_actionable_and_does_not_break_setup(store, monkeypatch, payload):
     monkeypatch.setattr('hireme.connections.shutil.which', lambda _: '/fixture/claude')
-    monkeypatch.setattr('hireme.connections.subprocess.run', lambda *a, **kw: SimpleNamespace(returncode=0, stdout=json.dumps(payload)))
+    monkeypatch.setattr('hireme.connections._cli_status', lambda *a, **kw: SimpleNamespace(returncode=0, stdout=json.dumps(payload)))
     result = status(store, verify=True)
     assert result['ready'] is False and result['message']
     assert store.db.execute('SELECT COUNT(*) FROM model_requests').fetchone()[0] == 0
+
+
+def test_login_check_stops_a_slow_cli_gently(monkeypatch, tmp_path):
+    """A slow token refresh gets SIGTERM and time to finish writing, not an immediate kill."""
+    import signal, sys
+    from hireme import connections
+    marker = tmp_path / 'stopped'
+    script = ("import signal,sys,time\n"
+              "def stop(*_):\n"
+              "    time.sleep(0.3)\n"
+              f"    open({str(marker)!r},'w').write('clean')\n"
+              "    sys.exit(0)\n"
+              "signal.signal(signal.SIGTERM,stop)\n"
+              "time.sleep(30)\n")
+    monkeypatch.setattr(connections, 'LOGIN_CHECK_SECONDS', 0.5)
+    monkeypatch.setattr(connections, 'LOGIN_STOP_SECONDS', 5)
+    with pytest.raises(connections.subprocess.TimeoutExpired):
+        connections._cli_status([sys.executable, '-c', script], None)
+    assert marker.read_text() == 'clean'
+
+
+def test_login_check_returns_cli_output(monkeypatch):
+    import sys
+    from hireme import connections
+    result = connections._cli_status([sys.executable, '-c', 'print(\'{"loggedIn": true}\')'], None)
+    assert result.returncode == 0 and json.loads(result.stdout) == {'loggedIn': True}
+
+
+def test_schema_failures_name_the_rule_not_the_values():
+    from jsonschema import ValidationError, validate
+    from hireme.provider import schema_failure
+    schema = {'type': 'object', 'properties': {'answers': {'type': 'array', 'items': {'enum': ['Yes', 'No']}}}}
+    with pytest.raises(ValidationError) as caught:
+        validate({'answers': ['private applicant detail']}, schema)
+    failure = schema_failure(caught.value)
+    assert failure == {'validator': 'enum', 'schema_path': 'properties/answers/items/enum'}
+    assert 'private' not in json.dumps(failure)

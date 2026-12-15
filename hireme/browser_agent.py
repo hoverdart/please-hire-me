@@ -108,6 +108,13 @@ class AdaptiveBrowser(Browser):
                 return route.fulfill(response=response)
             if same and self.account_operation and self.account_operation.allow(request):
                 return route.continue_()
+            from . import workable
+            on_workable=workable.is_workable(self.job)
+            if on_workable and same and workable.passive_challenge(request):
+                return route.continue_()
+            if (on_workable and workable.upload_request(request) and self.operation and self.operation.document
+                    and self.operation.allow(request)):
+                return self._granted(route,request,self.operation)
             from .workday_site import asset_read
             if asset_read(self.current_host,request):return route.continue_()
             if same and re.fullmatch(r'/(?:vslog|telemetry|analytics|metrics)(?:/.*)?',parsed.path,re.I):
@@ -124,21 +131,7 @@ class AdaptiveBrowser(Browser):
                     return route.fulfill(response=response)
                 return route.continue_()
             if same and self.operation and self.operation.allow(request):
-                operation=self.operation
-                try:
-                    # Observe the exact upstream reply before releasing it to
-                    # the client. A client may immediately navigate without
-                    # consuming a fetch body, losing a page-level response event.
-                    response=route.fetch(max_redirects=0,max_retries=0,timeout=20000)
-                    raw=response.body()
-                    if len(raw)>2*1024*1024:raise ValueError('Employer reply too large')
-                    try:data=json.loads(raw)
-                    except (ValueError,UnicodeError):data=None
-                    operation.capture(request,response.status,data,headers=response.headers,body=raw)
-                    return route.fulfill(response=response)
-                except Exception:
-                    operation.failure=True
-                    return route.abort()
+                return self._granted(route,request,self.operation)
             # Independent static resources may render the app but cannot receive
             # candidate writes or top-level navigation through this exception.
             if request.method=='GET' and request.resource_type in {'script','stylesheet','font','image','media'}:
@@ -146,7 +139,10 @@ class AdaptiveBrowser(Browser):
             # Let the site's verification client run; no challenge controls are
             # exposed as agent actions. A visible challenge stops the loop.
             verification=parsed.hostname in {'www.google.com','www.gstatic.com','www.recaptcha.net','recaptcha.google.com','hcaptcha.com'} or (parsed.hostname or '').endswith('.hcaptcha.com')
-            if verification and (request.resource_type!='document' or self.current_host in form_interaction.HOSTS and request.frame!=self.page.main_frame) and request.method in {'GET','POST','OPTIONS'}:
+            # Workable runs Cloudflare Turnstile in a child frame before its final request.
+            turnstile=on_workable and parsed.hostname==workable.CHALLENGE_HOST
+            if ((verification or turnstile) and (request.resource_type!='document' or (self.current_host in form_interaction.HOSTS or turnstile) and request.frame!=self.page.main_frame)
+                    and request.method in {'GET','POST','OPTIONS'}):
                 return route.continue_()
             if same and request.method not in {'GET','HEAD','OPTIONS'}:
                 if self.operation:self.operation.denied=True
@@ -156,6 +152,22 @@ class AdaptiveBrowser(Browser):
             self.stopped_reason=error
             return route.abort()
         except (ValueError,TypeError):
+            return route.abort()
+
+    def _granted(self,route,request,operation):
+        try:
+            # Observe the exact upstream reply before releasing it to
+            # the client. A client may immediately navigate without
+            # consuming a fetch body, losing a page-level response event.
+            response=route.fetch(max_redirects=0,max_retries=0,timeout=20000)
+            raw=response.body()
+            if len(raw)>2*1024*1024:raise ValueError('Employer reply too large')
+            try:data=json.loads(raw)
+            except (ValueError,UnicodeError):data=None
+            operation.capture(request,response.status,data,headers=response.headers,body=raw)
+            return route.fulfill(response=response)
+        except Exception:
+            operation.failure=True
             return route.abort()
 
     def _check(self):
@@ -319,8 +331,14 @@ class AdaptiveBrowser(Browser):
             field.update(history_entry_id=entry['id'],history_key=key)
             return resolve_field(self.store,field,provider=getattr(self,'provider',None))
         from .answers import resolve
-        return resolve(self.store,self.job['answer_scope'],field,self.provider,
+        answer=resolve(self.store,self.job['answer_scope'],field,self.provider,
             context={**self.job,'previous_answers':previous,'form_questions':self.questions})
+        if answer and self.job.get('host')=='apply.workable.com' and field.get('type')=='text':
+            from .workable import needs_full_date
+            # A month-precision fact cannot supply the day this picker requires.
+            if needs_full_date(self._control_ui(field).get_attribute('placeholder'),answer['value']):
+                raise Blocked('missing_fact',field['label'])
+        return answer
 
     def _read_value(self,field):
         control=self._control_ui(field)
@@ -1277,6 +1295,10 @@ class AdaptiveBrowser(Browser):
             self.page.wait_for_function('()=>document.body&&document.body.innerText.trim().length>0',timeout=20000)
             self._check()
             if self._enter_frame():self._check()
+            if self.job['host']=='apply.workable.com':
+                from .workable import decline_optional_cookies
+                self.page.wait_for_timeout(1500)
+                decline_optional_cookies(self.page)
             initial=observe(self.page)
             if workday and not self.test_url:
                 from .workday_browser_posting import verified_posting,dismiss_cookie_notice

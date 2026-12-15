@@ -85,6 +85,12 @@ def _codex_output_schema(schema):
     return result
 
 
+def schema_failure(error):
+    """The failed rule's location in our own schema, never the model's values."""
+    return {'validator':str(error.validator)[:40],
+            'schema_path':'/'.join(str(part) for part in list(error.schema_path)[:12])[:300]}
+
+
 class ClaudeProvider:
     """Subscription-backed inference, no tools, MCP, browser, project files or customizations.
 
@@ -214,7 +220,9 @@ class ClaudeProvider:
             answer=result.get("structured_output") or json.loads(result["result"])
             from jsonschema import validate,ValidationError
             try:validate(answer,schema)
-            except ValidationError:raise Blocked('provider_invalid_output') from None
+            except ValidationError as error:
+                self.last_response={**self.last_response,'schema':schema_failure(error)}
+                raise Blocked('provider_invalid_output') from None
             return answer
         except (ValueError,KeyError,TypeError): raise Blocked("provider_invalid_output")
 
