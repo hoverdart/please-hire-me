@@ -74,6 +74,46 @@ def response(req,content='<html><body><h2>Thank you for applying.</h2><p>Your ap
     return SimpleNamespace(request=req,status=status,headers={'content-type':ctype},text=lambda:content)
 
 
+@pytest.mark.parametrize('name,label,fact',[
+    ('urls[LinkedIn Profile]','LinkedIn Profile URL✱','linkedin'),
+    ('urls[Personal Website]','Website','website'),
+])
+def test_spaced_lever_url_name_requires_exact_approved_profile_and_post(store,lever,name,label,fact):
+    value='https://www.linkedin.com/in/example' if fact=='linkedin' else 'https://example.invalid/'
+    store.put_facts({fact:value})
+    from hireme.job_holds import hold, ready
+    hold(store,lever.job,'missing_answers')
+    assert not ready(store,lever.job)
+    ref={'name':name,'id':''}
+    field={'index':3,'indices':[3],'label':label,'type':'text','required':True,'options':[],
+           'maxlength':-1,'ref':ref,'refs':[ref]}
+    lever.package['answers'].append(resolve(store,lever.job['host'],field,context=lever.job))
+    lever.package['steps'][0]['fields'].append(field)
+    lever.package['facts_hash']=digest(store.facts())
+    lever.aid=store.prepare(lever.job,lever.package)
+    assert ready(store,lever.job)
+    hold(store,lever.job,'missing_answers')
+    assert not ready(store,lever.job)
+    lever.form['controls'].append({'name':name,'id':'','type':'text','hidden':False,'value':value})
+    lever.form['entries'].append({'name':name,'value':value})
+    lever.pairs.append((name,value))
+    lever.form['controls'].append({'name':'urls[Unknown Link]','type':'hidden','hidden':True,'value':''})
+    with pytest.raises(Blocked,match='unsupported_form'):
+        LeverSubmission(lever.browser,lever.job,lever.package,lever.aid)
+    lever.form['controls'].pop()
+    grant=LeverSubmission(lever.browser,lever.job,lever.package,lever.aid)
+    store.begin_submit(lever.aid)
+    for replacement in [(name,value+'edited'),(name+' ',value),('urls[Unknown Link]',value)]:
+        req=request(lever,lambda pairs:[replacement if k==name else (k,v) for k,v in pairs])
+        assert not grant.grant(req,key(req))
+    req=request(lever,lambda pairs:pairs+[(name,value)])
+    assert not grant.grant(req,key(req))
+    req=request(lever)
+    assert grant.grant(req,key(req))['post_data']==req.post_data_buffer
+    store.finish(lever.aid,'unknown','No receipt')
+    assert not ready(store,lever.job)
+
+
 def test_one_native_post_rebuilds_approved_pdf_and_requires_correlated_native_html_receipt(store,lever):
     grant=LeverSubmission(lever.browser,lever.job,lever.package,lever.aid)
     store.begin_submit(lever.aid)

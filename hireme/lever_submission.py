@@ -24,6 +24,7 @@ HOSTS={'jobs.lever.co','jobs.eu.lever.co'}
 UUID=r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
 METADATA={'accountId','origin','referer','timezone','socialReferralKey','socialSource','source','resumeStorageId'}
 CAPTCHA='h-captcha-response'
+PROFILE_LINKS={'urls[LinkedIn Profile]':'linkedin','urls[Personal Website]':'website'}
 FORM="""() => {
  const forms=document.querySelectorAll('form#application-form');
  if(forms.length!==1)return null;
@@ -215,6 +216,12 @@ class LeverSubmission:
                 or form.get('action')!=self.url or form.get('enctype')!='multipart/form-data'):
             raise Blocked('unsupported_form','The native Lever form destination changed')
         approved,location=self._approved_pairs(package,form)
+        # Lever uses the display name inside the brackets. Permit these
+        # spaces only on an exact approved profile field, including on POST.
+        self.profile_links={a['field']['ref']['name'] for a in package['answers']
+            if a['field'].get('ref',{}).get('name') in PROFILE_LINKS
+            and a['field']['type'] in {'text','url'}
+            and a['provenance'].get('fact_key')==PROFILE_LINKS[a['field']['ref']['name']]}
         documents={doc['field'].get('ref',{}).get('name'):doc for doc in package['documents']}
         if None in documents or '' in documents:raise Blocked('unsupported_form','The Lever document field is unverified')
         self.documents=documents;self.files=[];self.pairs=[]
@@ -222,7 +229,7 @@ class LeverSubmission:
         empty_surveys=self._empty_survey_metadata(form)
         for control in form['controls']:
             name=control['name'];value=control['value']
-            if not re.fullmatch(r'[A-Za-z0-9_\[\]-]{1,250}',name):raise Blocked('unsupported_form','Unknown Lever field identity')
+            if not self._known_name(name):raise Blocked('unsupported_form','Unknown Lever field identity')
             declined=bool(re.fullmatch(r'consent\[[a-z]+\]',name) and value=='0')
             if (name not in successful or not value or control['type'] in {'file','submit','button'}
                     or name==CAPTCHA or name in approved and (not control['hidden'] or declined)):continue
@@ -258,6 +265,9 @@ class LeverSubmission:
         self.baseline=browser.receipt_baseline
         self.boundary.check()
 
+    def _known_name(self,name):
+        return isinstance(name,str) and (name in self.profile_links or re.fullmatch(r'[A-Za-z0-9_\[\]-]{1,250}',name))
+
     def grant(self,request,key):
         if self.used or request.url!=self.url or request.method!='POST':return False
         self.boundary.check()
@@ -280,7 +290,7 @@ class LeverSubmission:
                         or len(part.keys())!=len(set(k.lower() for k in part.keys()))
                         or part.get_content_disposition()!='form-data'):return False
                 name=part.get_param('name',header='content-disposition')
-                if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z0-9_\[\]-]{1,250}',name):return False
+                if not self._known_name(name):return False
                 blob=part.get_payload(decode=True);filename=part.get_filename()
                 if filename is None:
                     value=blob.decode('utf-8')
