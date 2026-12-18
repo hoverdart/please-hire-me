@@ -432,6 +432,22 @@ def scan(store, *, company=None, restart=False, client_factory=None, work_deadli
                 if next_page and state and next_page==state['next_page']:raise ValueError('Repeated cursor')
                 save()
             processed=added=0;deadline=time.monotonic()+30
+            if pending:
+                # Reports list many employers and recur in every overlapping
+                # search. Only an accepted send to this authenticated mailbox
+                # identifies an exact self-report. Never exclude a thread,
+                # subject, forwarded copy, or an uncertain dispatch.
+                marks=','.join('?' for _ in pending)
+                reports={r[0] for r in store.db.execute(f"""
+                    SELECT o.provider_id FROM report_dispatch d CROSS JOIN report_outbox o
+                    ON o.id=d.report_id WHERE d.outcome='accepted' AND o.state='sent'
+                    AND o.recipient=? AND o.provider_id IN ({marks})""",
+                    (client.email.casefold(),*pending))}
+                if reports:
+                    remaining=[identity for identity in pending if identity not in reports]
+                    processed=len(pending)-len(remaining)
+                    pending=remaining
+                    save()
             if work_deadline is not None:deadline=min(deadline,work_deadline)
             for identity in list(pending):
                 if time.monotonic()>=deadline: break

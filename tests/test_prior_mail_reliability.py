@@ -134,3 +134,28 @@ def test_pause_during_mail_backoff_stops_before_another_read(store,optiver,monke
     with pytest.raises(Blocked,match='paused'):
         cycle(store,Path('.'),discover=False,job_ids=[optiver['id']],browser_factory=ReachedBrowser)
     assert len(calls)==1 and not store.db.execute('SELECT 1 FROM applications').fetchone()
+
+
+def test_company_scan_skips_only_exact_accepted_self_reports_and_keeps_pagination(store,optiver):
+    store.update_settings({'gmail_prior_applications':True})
+    owner='test@candidate.invalid'
+    for identity,recipient,state,outcome in [
+        ('self-report',owner,'sent','accepted'),
+        ('another-mailbox','old@candidate.invalid','sent','accepted'),
+        ('uncertain',owner,'uncertain',None),
+        ('unproven',owner,'sent',None)]:
+        store.db.execute("INSERT INTO report_outbox VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                         (identity,recipient,'Report','Body','wire-'+identity,state,'now',1,identity,'now',None))
+        store.db.execute("INSERT INTO report_dispatch VALUES(?,?,?,?,?)",
+                         (identity,'wire-'+identity,1,outcome,'now'))
+    service=Mailbox(optiver)
+    service.pages=[['self-report'],['another-mailbox','uncertain','unproven','forwarded-copy','employer']]
+    factory=lambda _:SimpleNamespace(email=owner,service=service)
+    first=prior.scan(store,company=optiver['company'],client_factory=factory)
+    assert first['processed']==1 and first['added']==0 and first['more_available']
+    assert not service.reads
+    with pytest.raises(Blocked,match='prior_application_check_required'):prior.require_recent_check(store,optiver)
+    second=prior.scan(store,company=optiver['company'],client_factory=factory)
+    assert not second['more_available'] and service.lists[-1]['pageToken']=='1'
+    assert [r['id'] for r in service.reads]==service.pages[1]
+    with pytest.raises(Blocked,match='prior_application_email'):prior.check_saved(store,optiver)
