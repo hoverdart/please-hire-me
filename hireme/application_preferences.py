@@ -159,6 +159,9 @@ def stale_internship_cohort(field, job, facts, settings):
 _BAY_AREA = (r'bay area|san francisco|\bsf\b|palo alto|mountain view|menlo park|sunnyvale|san jose|santa clara|'
              r'redwood city|san mateo|cupertino|berkeley|oakland|foster city|south san francisco|silicon valley')
 
+OFFICE_RELOCATION = ('This role is fully in-office, five days a week. Are you able to meet this requirement, '
+                     'and/or are you open to relocating to meet this requirement?')
+
 
 def office_attendance(field, job, facts, settings):
     """In-office or hybrid attendance questions, from confirmed onsite and advertised-schedule facts.
@@ -167,6 +170,12 @@ def office_attendance(field, job, facts, settings):
     confirmed relocation. Relocation assistance, visas and commute stipends stay held.
     """
     label = ' '.join(field['label'].split()).rstrip(' *✱')
+    if label==OFFICE_RELOCATION:
+        revisions=_revisions(facts,'onsite','advertised_work_schedule','relocate')
+        if (revisions and job.get('location') and not field.get('help_text')
+                and sorted(field.get('options',[]))==['No','Yes']):
+            return _answer(field,'Yes',revisions,job)
+        return None
     if not re.search(r'\b(?:hybrid|in[- ]office|in[- ]person|on[- ]?site|(?:in|from|out of) (?:our|the) (?:\w+ )?office)\b', label, re.I):
         return None
     if not re.search(r'\b(?:\d|one|two|three|four|five)\b(?:\s*(?:-|–|to|x)\s*\d)?\s*(?:x\s*)?(?:days?|times?)?\s*(?:a|per|each)\s*week'

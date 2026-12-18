@@ -310,3 +310,24 @@ def test_browser_plans_required_gaps_before_asking_or_filling(store,monkeypatch)
         assert page.locator('select').input_value()=='Yes' and len(calls)==1
         assert not store.db.execute('SELECT 1 FROM questions WHERE resolved=0').fetchone()
         chrome.close()
+
+
+def test_page_prompt_preserves_evidence_and_constraints_without_duplicate_browser_bindings():
+    p=object.__new__(ClaudeProvider);p.observer=None;calls=[]
+    target=field('Choose a schedule',['Summer','Winter'],section='Availability',help_text='Choose one',
+                 refs=[{'id':'private-selector'}],ashby_path='internal')
+    other=field('Role',section='Employment')
+    context={'all_questions':[other,target],'confirmed_facts':{'summer':'Yes'}}
+    sources=[{'id':'fact:summer','fact_key':'summer','text':'Yes','revision':3}]
+    responses=iter([{'answers':[{'field_id':'1','classification':'known','answer':'Summer','sentence_ids':['fact:summer'],'reason':''}]},
+                    {'reviews':[{'field_id':'1','supported':True,'reason':''}]}])
+    def request(instruction,data,schema):
+        calls.append(data);return next(responses)
+    p.request=request
+    p.plan_form([{'field_id':'1','field':target}],sources,context)
+    assert len(calls)==2
+    for data in calls:
+        assert data['context']['all_questions']==[other,{'see_target':'1'}]
+        assert data['targets'][0]['field']=={k:v for k,v in target.items() if k not in {'refs','ashby_path'}}
+        assert data['sources']==[{'id':'fact:summer','fact_key':'summer','text':'Yes'}]
+    assert context['all_questions'][1]['refs'] and sources[0]['revision']==3

@@ -14,7 +14,7 @@ OFFICE_COMMUTE = re.compile(r'\bcommut(?:able|ing) distance (?:to|of|from)\b', r
 FLEXIBLE_START_CHOICES = re.compile(
     r'^what would be your preferred start date\?\s*please select one of the two options below\s*'
     r'\(or both, if you[’\']re available for either\)\.?[ *✱]*$',re.I)
-SENSITIVE_IDENTITY = re.compile(r'(?:transgender|LGBTQ(?:IA)?\+?) identity[? *✱]*', re.I)
+SENSITIVE_IDENTITY = re.compile(r'(?:(?:transgender|LGBTQ(?:IA)?\+?) identity|I identify as transgender)[?: *✱]*', re.I)
 DESIRED_TOTAL_COMPENSATION = re.compile(
     r'(?:what is your )?(?:desired|expected) total compensation(?: range)?[? *✱:]*', re.I)
 APPLICANT_VIDEO_LINK = re.compile(

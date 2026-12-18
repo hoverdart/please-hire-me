@@ -68,6 +68,7 @@ ELIGIBILITY_INPUTS = {
 }
 
 def category(reason):
+    if reason=='provider_rate_limited':return 'limits'
     if reason=='account_verification_pending':return 'transient'
     if reason in {'workday_registration_not_configured','unsupported_account_form','account_registration_rejected',
                   'account_signin_rejected','workday_account_request_not_sent','workday_account_rejected_review'}:return 'account'
@@ -131,6 +132,10 @@ def information_dependency(store,job,reason,fields=None):
     if uses_history or uses_context or reason in {'history_confirmation_required','history_changed'}:
         data['history']=[tuple(row) for row in store.db.execute('SELECT id,revision,confirmed FROM confirmed_history ORDER BY id')]
     if uses_writing:data['writing_sources']=WRITING_SOURCE_VERSION
+    from .application_preferences import OFFICE_RELOCATION
+    if any(' '.join(label.split()).rstrip(' *✱')==OFFICE_RELOCATION for label in labels):
+        data['office_relocation']={key:facts.get(key,{}).get('value') for key in
+                                   ('onsite','advertised_work_schedule','relocate')}
     return digest(data)
 
 def dependency(store, job, kind, reason=None, *, legacy_information=False, information_fields=None):
@@ -520,6 +525,7 @@ def hold(store, job, reason, detail='', stage='application', at=None):
         'limits':'Wait for existing company or daily limits to clear.',
         'review':'Review this failure before allowing another attempt.'}
     if reason=='model_budget_exhausted':guidance[kind]='Approve the unanswered fields, or wait for the next model allowance. Request limits remain unchanged.'
+    if reason=='provider_rate_limited':guidance[kind]='The worker will check model availability again in a later batch.'
     if reason in REASON_GUIDANCE and (reason.startswith(('workday_','prior_application_','browser_')) or reason in {'ashby_draft_save_failed','ashby_draft_uncertain','remote_draft_uncertain','remote_draft_permission_required','history_confirmation_required','history_changed'}):
         guidance[kind]=REASON_GUIDANCE[reason][1]
     # References and field labels only: no answer values, passwords, or OTPs.

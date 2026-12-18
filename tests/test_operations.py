@@ -335,3 +335,11 @@ def test_real_age_backup_roundtrip_rejects_wrong_key_and_corruption(store,tmp_pa
     data=bytearray(encrypted.read_bytes());data[-1]^=1;encrypted.write_bytes(data)
     with pytest.raises(ValueError,match='authentication'):verify_encrypted(config,encrypted,tmp_path)
     assert not list(tmp_path.glob('.verify-*'))
+
+
+def test_health_exposes_quota_even_if_batch_finished(store,monkeypatch):
+    from hireme import health
+    health_ready(store,monkeypatch)
+    store.db.execute("UPDATE runs SET status='finished',detail=?", (json.dumps({'reasons':{'provider_rate_limited':3}}),))
+    result=health.check_health(store.root,services=False,verify_login=False)
+    assert 'provider_rate_limited' in result['warnings']

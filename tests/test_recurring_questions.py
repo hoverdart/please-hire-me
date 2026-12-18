@@ -173,9 +173,10 @@ def test_report_lists_each_question_once(store, job):
     assert body.count('Name pronounciation') == 1
 
 
-def test_report_puts_model_allowance_waits_apart_from_blockers(store, job):
+@pytest.mark.parametrize('reason',['model_budget_exhausted','provider_rate_limited'])
+def test_report_puts_model_allowance_waits_apart_from_blockers(store, job, reason):
     store.ask(job['id'], job['host'], 'Where was your last internship?', [], 'model_budget_exhausted')
-    body = _report(store, job, 'model_budget_exhausted')
+    body = _report(store, job, reason)
     assert 'Waiting for the model allowance — retried automatically' in body
     assert 'Blocked — review' not in body and 'Model budget exhausted' not in body
 

@@ -1466,6 +1466,24 @@ class Browser:
                 or target.path!=posting.path.rstrip('/')+'/application'):return None
         return entry
 
+    def _lever_group_value(self,field,fresh):
+        # One DOM snapshot already includes all checked labels in option
+        # order. Rebuilding it per anonymous checkbox made large Lever
+        # forms take minutes to verify. Require the exact named group.
+        matches=[item for item in fresh if item.get('form_index')==field.get('form_index')
+                 and item.get('ref')==field.get('ref') and item['type']==field['type']
+                 and item['label']==field['label'] and item.get('section')==field.get('section')]
+        if (len(matches)!=1 or matches[0].get('refs')!=field.get('refs')
+                or self._shape(matches)!=self._shape([field])):
+            raise Blocked('form_changed',field['label'])
+        return matches[0]['value']
+
+    def _lever_group(self,field):
+        return (self.current_host in {'jobs.lever.co','jobs.eu.lever.co'}
+                and field['type'] in {'radio','checkbox-group'} and field.get('ref',{}).get('name')
+                and field.get('option_values') and len(field['options'])==len(set(field['options']))
+                and all(label and ';' not in label for label in field['options']))
+
     def _fill(self,answer):
         f=answer['field']; value=answer['value']
         form_interaction.pace(self)
@@ -1482,7 +1500,12 @@ class Browser:
             from .answers import selections
             chosen=selections(value,f['options'])
             if not chosen:raise Blocked('option_mismatch',f['label'])
-            for i,option in enumerate(f['options']):self._control(f,i).set_checked(option in chosen)
+            checked=None
+            if self._lever_group(f):
+                checked=set(self._lever_group_value(f,self._raw_snapshot()).split('; '))
+            for i,option in enumerate(f['options']):
+                if checked is None or (option in checked)!=(option in chosen):
+                    self._control(f,i).set_checked(option in chosen)
         elif f['type']=='checkbox':el.set_checked(value=='Yes')
         elif f['type']=='combobox':
             from .ats_widgets import select_combobox_exact
@@ -1566,7 +1589,11 @@ class Browser:
             if a['field']['type']=='ashby_education':
                 from .ashby_education import verify
                 verify(self,a);continue
-            f=a['field']; el=self._control(f); value=a['value']
+            f=a['field']; value=a['value']
+            if self._lever_group(f):
+                if self._lever_group_value(f,fresh)!=value:raise Blocked('field_verification_failed',f['label'])
+                continue
+            el=self._control(f)
             if f['type']=='select':actual=el.locator('option:checked').inner_text().strip()
             elif f['type']=='radio':
                 actual=next((f['options'][i] for i,index in enumerate(f['indices']) if self._control(f,i).is_checked()),'')
@@ -1667,6 +1694,15 @@ class Browser:
             self.store._check_budget(job,self.store.settings())
             from .prior_applications import preflight
             preflight(self.store,job)
+            mail_checked=time.monotonic()
+        def refresh_mail():
+            # Refresh outside the write boundary and SQLite transaction.
+            # Keep the normal freshness check at every write and final intent.
+            nonlocal mail_checked
+            from .prior_applications import FRESH_SECONDS
+            if live and time.monotonic()-mail_checked>=FRESH_SECONDS/2:
+                preflight(self.store,job)
+                mail_checked=time.monotonic()
         self.current_host=job['host']
         if live and self.current_host in form_interaction.HOSTS and not self.test_url:
             self.human_verification_seconds=self.store.settings()['human_verification_wait_seconds']
@@ -1795,6 +1831,7 @@ class Browser:
             if employment:
                 fields = [employment[f['index']]['field'] if f['index'] in employment else f for f in fields]
             answers=[]; documents=list(retained_docs); pending=[]; optional=[]; budget_error=None; asked=set()
+            resume_slots=[]
             for f in fields:
                 self.store.checkpoint()
                 if not f['label']:
@@ -1804,8 +1841,11 @@ class Browser:
                     kind=_document_kind(f)
                     doc=self.store.db.execute('SELECT * FROM documents WHERE kind=?',(kind,)).fetchone()
                     if kind=='resume' and self.store.settings()['tailored_resumes']:
-                        from .tailored_resumes import generate as generate_resume
-                        doc=generate_resume(self.store,job)
+                        # Resolve required questions before spending two model
+                        # requests on a resume the form may never accept.
+                        resume_slots.append((len(documents),f))
+                        documents.append(None)
+                        continue
                     if kind=='cover_letter' and f['required']:
                         try:
                             from .letters import generate_cover_letter
@@ -1856,14 +1896,15 @@ class Browser:
                     answers.sort(key=lambda a:fields.index(a['field']))
                     for a in planned:self.store.event('field_answered',job['id'],{'label':a['field']['label'],'value':a['value'],'provenance':a['provenance']})
                 except Blocked as error:
-                    if error.reason in ('paused','cycle_timeout','provider_rate_limited'):raise
                     if error.reason=='model_budget_exhausted':budget_error=error
                     if error.reason in PROVIDER_FAILURES or error.reason=='model_budget_exhausted':
                         from .page_answers import RECOVERABLE
                         from .field_context import protected_from_model,model_derivable
                         pending=[(f,error.reason if reason in RECOVERABLE and (not protected_from_model(f) or model_derivable(f)) else reason)
                                  for f,reason in pending]
-                    else:raise
+                    # A quota failure can only skip blank optional writing.
+                    # Required and prefilled fields still stop this posting.
+                    elif error.reason!='provider_rate_limited' or pending:raise
             if pending:
                 # Only genuine remaining gaps reach the user. Do not flash
                 # questions in the portal while the page planner is answering.
@@ -1881,8 +1922,14 @@ class Browser:
                 failures=[reason for _,reason in pending if reason in PROVIDER_FAILURES]
                 if len(failures)==len(pending):raise Blocked(failures[0],labels)
                 raise Blocked('missing_answers',labels)
+            if resume_slots:
+                from .tailored_resumes import generate as generate_resume
+                resume=generate_resume(self.store,job)
+                for index,field in resume_slots:
+                    documents[index]={**resume,'field':field}
             if live:
                 from .approval_boundary import ApprovalBoundary
+                refresh_mail()
                 proof={'job_id':job['id'],'url':job['url'],'answers':all_answers+answers,'documents':all_docs+documents,
                        'facts_hash':digest(self.store.facts()),'steps':steps+[{'step':step,'fields':fields,'url':self.page.url}]}
                 from .answers import validate_package
@@ -1967,7 +2014,9 @@ class Browser:
                 before_fill=[f for f in fields if f not in removed_uploads]
                 if digest(self._shape(self._pending_verification_fields(fresh,documents,body)))!=digest(self._shape(self._pending_verification_fields(before_fill,documents,body))):
                     break
-            if live and self.lever_resume:self.lever_resume.clear_unapproved_prefills(fields,answers,job['id'])
+            if live and self.lever_resume:
+                refresh_mail()
+                self.lever_resume.clear_unapproved_prefills(fields,answers,job['id'])
             try:self._verify_with_prepare_recovery(answers,documents,fields)
             except Blocked as error:
                 if error.reason!='form_changed':raise
@@ -2021,6 +2070,7 @@ class Browser:
                         raise Blocked('posting_fetch_failed','Employer verification client did not load; no final submission was attempted')
                     self.page.wait_for_timeout(100)
             # The committed intent is immediately before the only final click.
+            refresh_mail()
             self._guard(job)
             self._verify(answers,documents,fields)
             self.store.checkpoint()

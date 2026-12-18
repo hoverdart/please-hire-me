@@ -359,7 +359,13 @@ def cycle(store,repo,discover=True,live=True,limit=None,browser_factory=Browser,
                                 try:require_recent_check(store,job)
                                 except Exception:pass
                                 else:waiting.pop(job['id'])
+                        # Give untried forms the first chance, then revisit quota
+                        # holds oldest first. A long outage must not monopolize
+                        # every batch with the same high-ranked forms.
+                        limited=dict(store.db.execute(
+                            "SELECT job_id,updated FROM job_holds WHERE reason='provider_rate_limited'"))
                         for _,job in sorted(ranked,key=lambda x:(x[1]['id'] in waiting,waiting.get(x[1]['id'],''),
+                                limited.get(x[1]['id'],''),
                                 not prepared_postings.isdisjoint(application_history_keys(
                                     x[1]['url'],x[1].get('_greenhouse_internal_job_id'))),-x[0])):
                             if count>=target or (max_attempts is not None and attempts>=max_attempts):break
@@ -423,7 +429,7 @@ def cycle(store,repo,discover=True,live=True,limit=None,browser_factory=Browser,
                                 store.event('application_finished',job['id'],{'run_id':rid,'outcome':outcome,'reason':e.reason,'detail':e.detail})
                                 if e.reason=='model_budget_exhausted' and safe_job_state(store,job['id']):
                                     store.block(job['id'],e.reason,e.detail);hold(store,job,e.reason,e.detail)
-                                if e.reason in ('paused','cycle_timeout','model_budget_exhausted','provider_rate_limited'):raise
+                                if e.reason in ('paused','cycle_timeout','model_budget_exhausted'):raise
                                 reasons[e.reason]=reasons.get(e.reason,0)+1
                                 if safe_job_state(store,job['id']):
                                     store.block(job['id'],e.reason,e.detail);hold(store,job,e.reason,e.detail)
@@ -505,6 +511,10 @@ def cycle(store,repo,discover=True,live=True,limit=None,browser_factory=Browser,
                                 raise Blocked('uncertain_outcome_stop','Automatic applications paused after an unverified outcome')
                 finish_phase('applications')
             store.checkpoint()
+            if getattr(store,'rate_limited_run',None)==rid:
+                # A resume can fall back to confirmed lines without blocking
+                # the form. Retain the provider outage in that case too.
+                reasons.setdefault('provider_rate_limited',1)
             detail=json.dumps({'target':target,'attempts':attempts,'outcomes':outcomes,'confirmed':count if live else 0,'prepared':count if not live else 0,'shortfall':max(0,target-count),'reasons':reasons,'mode':'live' if live else 'prepare','discovered':discovered_count,'eligible':eligible_count,'detail_reads':detail_reads,'screening_skips':dict(screening_skips),'screening_deferred':screening_deferred,'phase_seconds':phase_seconds})
             store.db.execute("UPDATE runs SET finished=?,status='finished',submitted=?,detail=? WHERE id=?",(now(),count if live else 0,detail,rid))
             return json.loads(detail)

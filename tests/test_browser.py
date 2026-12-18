@@ -9,6 +9,9 @@ from hireme.util import Blocked,digest
 @pytest.fixture
 def ats(request):
     records=[];html=(Path(__file__).parent/'fixtures/application.html').read_bytes()
+    if getattr(request,'param',None) in ('required-writing','optional-writing'):
+        required=b' required' if request.param=='required-writing' else b''
+        html=html.replace(b'<button type="submit">',b'<label for="why">Why do you want to work here?</label><textarea id="why" name="why"'+required+b'></textarea><button type="submit">')
     if getattr(request,'param',None)=='local-file-replacement':
         html=html.replace(b'</body>',b'''<script>
           document.querySelector('input[type=file]').addEventListener('change', event => {
@@ -1917,3 +1920,87 @@ def test_custom_match_receipt_needs_the_thanks_and_the_follow_up():
     assert not submission_receipt('Thanks for applying to ATOMS.')
     assert not submission_receipt('If there’s a strong match, we’ll be in touch soon.')
     assert not submission_receipt(receipt+' Please complete your application.')
+
+
+@pytest.mark.parametrize('ats,required',[('required-writing',True),('optional-writing',False)],indirect=['ats'])
+def test_form_quota_blocks_required_answers_before_resume_but_skips_blank_optional_writing(store,ats,monkeypatch,required):
+    store.update_settings({'tailored_writing':True,'tailored_resumes':True})
+    store.put_history_entry('employment',{'organization':'Fixture','title':'Developer','start':'2025-03','end':'2025-07',
+        'description':'Built Python services for scheduling.'},source='Confirmed',confirmed=True)
+    calls=[]
+    def unavailable(*args,**kwargs):
+        calls.append('plan')
+        raise Blocked('provider_rate_limited')
+    monkeypatch.setattr('hireme.page_answers.plan',unavailable)
+    with Browser(store,test_url=ats[0]) as browser:
+        if required:
+            with pytest.raises(Blocked,match='provider_rate_limited'):browser.apply(local_job(store,ats))
+        else:
+            assert browser.apply(local_job(store,ats))=='confirmed'
+    assert calls==['plan']
+    assert len(ats[1])==int(not required)
+    assert store.db.execute("SELECT count(*) FROM application_artifacts WHERE kind='resume'").fetchone()[0]==int(not required)
+
+
+@pytest.mark.parametrize('duplicate',[False,True])
+def test_slow_form_rechecks_mail_before_final_intent(store,ats,monkeypatch,duplicate):
+    from types import SimpleNamespace
+    from hireme import prior_applications as prior
+    from tests.test_prior_applications import Mailbox
+    from hireme.util import atomic_json
+    import time
+    clock=time.time()
+    monkeypatch.setattr(prior.time,'time',lambda:clock)
+    monotonic=time.monotonic
+    elapsed=0
+    monkeypatch.setattr('hireme.browser.time',SimpleNamespace(
+        monotonic=lambda:monotonic()+elapsed,time=lambda:clock,sleep=time.sleep))
+    atomic_json(store.root/'integrations/gmail-account.json',{'email':'test@candidate.invalid'})
+    atomic_json(store.root/'integrations/gmail-token.json',{})
+    store.update_settings({'gmail_prior_applications':True})
+    job=local_job(store,ats)
+    service=Mailbox(job);service.pages=[[]]
+    monkeypatch.setattr(prior,'public_company_name',lambda job,**kwargs:job['company'])
+    monkeypatch.setattr(prior,'GmailClient',lambda _:SimpleNamespace(email='test@candidate.invalid',service=service))
+    with Browser(store,test_url=ats[0]) as browser:
+        verify=browser._verify_with_prepare_recovery
+        def delay(*args):
+            nonlocal clock,elapsed
+            verify(*args)
+            elapsed=prior.FRESH_SECONDS+120
+            clock+=elapsed
+            if duplicate:service.pages=[['new-receipt']]
+            with pytest.raises(Blocked,match='prior_application_check_required'):prior.require_recent_check(store,job)
+        browser._verify_with_prepare_recovery=delay
+        if duplicate:
+            with pytest.raises(Blocked,match='prior_application_email'):browser.apply(job)
+        else:
+            assert browser.apply(job)=='confirmed'
+    assert len(service.lists)>=2
+    assert len(ats[1])==int(not duplicate)
+    assert store.db.execute("SELECT count(*) FROM events WHERE kind='submit_intent'").fetchone()[0]==int(not duplicate)
+
+
+def test_large_lever_group_reads_once_and_rejects_changed_selections(store,ats,fast_form_pacing):
+    html='<form><div class="application-question"><fieldset><legend>Languages</legend>'+''.join(
+        f'<label><input type="checkbox" name="languages" value="{i}">Language {i}</label>' for i in range(33))+'</fieldset></div></form>'
+    with Browser(store,test_url=ats[0]) as b:
+        b.current_host='jobs.lever.co'
+        b.page.route('**/*',lambda route:route.fulfill(status=200,content_type='text/html',body=html))
+        b.page.goto('https://jobs.lever.co/fixture/apply')
+        fields=b._snapshot()
+        assert len(fields)==1 and b._lever_group(fields[0])
+        answer={'field':fields[0],'value':'Language 3; Language 27','provenance':{}}
+        b._fill(answer)
+        reads=[]
+        original=b._raw_snapshot
+        def counted():
+            reads.append(1)
+            return original()
+        b._raw_snapshot=counted
+        b._verify([answer],[],fields)
+        assert len(reads)==1
+        b.page.locator('[value="18"]').check()
+        with pytest.raises(Blocked,match='field_verification_failed'):b._verify([answer],[],fields)
+        b.page.locator('[value="18"]').evaluate("e=>e.value='changed'")
+        with pytest.raises(Blocked,match='form_changed'):b._verify([answer],[],fields)

@@ -187,7 +187,15 @@ def _entry_block(entry, style, styles, width):
     heading_markup=escape(heading)
     if reference and entry.get('subtitle'):
         regular,_,italic=_fonts(style['font'])
-        heading_markup+=f' <font name="{regular}">|</font> <font name="{italic}">{escape(entry["subtitle"])}</font>'
+        # A long title beside a date range can strand its last word on
+        # another line. Keep the final pair together when they fit.
+        subtitle=entry['subtitle']
+        ends=subtitle.rsplit(' ',2)
+        formatted=escape(subtitle)
+        if (len(ends)==3 and all(ends) and
+                stringWidth(' '.join(ends[-2:]),italic,styles['size']) < width/2):
+            formatted=escape(ends[0])+' '+escape(ends[1])+'&nbsp;'+escape(ends[2])
+        heading_markup+=f' <font name="{regular}">|</font> <font name="{italic}">{formatted}</font>'
     heading_link=entry.get('heading_link')
     if heading_link and target:
         regular=_fonts(style['font'])[0]

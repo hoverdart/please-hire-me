@@ -69,7 +69,7 @@ def _skill_items(value):
 
 
 def uses_research_reference(title):
-    return bool(re.search(r'\bresearcher\b|\bresearch(?:\s+and\s+(?:engineering|development))?\s+'
+    return bool(re.search(r'\bresearcher\b|\bresearch(?:\s+and\s+(?:engineering|development))?(?:\s+|\s*[,–—-]\s*)'
                           r'(?:intern(?:ship)?|engineer|scientist|assistant|associate)\b'
                           r'|(?:\(\s*|[,–—-]\s*)research(?:\s*\)|\s*$)',title,re.I))
 
@@ -445,7 +445,9 @@ def rewrite(store, sources, content, provider=None):
                 results.append({'id': item['id'], 'original': item['confirmed_line'], 'proposed': item['rewritten_line'], 'used': used,
                                 'reason': 'Passed the source check and an independent review' if used else 'Review: ' + ' '.join(rejected[item['id']].split())[:300]})
     except Blocked as error:
-        return record('model_unavailable', f'Rewriting did not run ({error.reason}); confirmed lines were used.')
+        if error.reason in {'paused','cycle_timeout'}:raise
+        return {**record('model_unavailable', f'Rewriting did not run ({error.reason}); confirmed lines were used.'),
+                'reason':error.reason, 'run_id':getattr(store,'active_run_id',None)}
     for result in results:
         if result['used']:
             source_id, index = result['id'].rsplit(':', 1)
@@ -458,6 +460,19 @@ def render(content, style=None):
     return data, text
 
 
+def _retry_rewrite(store, row):
+    """Revisit a quota fallback only on a fresh run before any draft or package."""
+    run_id=getattr(store,'active_run_id',None)
+    if not run_id or getattr(store,'rate_limited_run',None)==run_id:return False
+    rewriting=json.loads(row['provenance']).get('rewriting',{})
+    if rewriting.get('status')!='model_unavailable' or rewriting.get('run_id')==run_id:return False
+    # Older revisions only recorded the failure in the explanatory text.
+    if (rewriting.get('reason')!='provider_rate_limited'
+            and '(provider_rate_limited)' not in rewriting.get('detail','')):return False
+    return not any(store.db.execute(f'SELECT 1 FROM {table} WHERE job_id=? LIMIT 1',(row['job_id'],)).fetchone()
+                   for table in ('application_records','draft_operations','remote_draft_steps','workday_drafts'))
+
+
 def generate(store, job, provider=None):
     if not store.settings()['tailored_resumes']:
         raise Blocked('tailored_resumes_disabled', 'Enable tailored resumes in Preferences after confirming your employment or project history.')
@@ -465,14 +480,17 @@ def generate(store, job, provider=None):
     sources = _sources(store, job)
     fingerprint = digest(sources)
     row = store.db.execute("SELECT * FROM application_artifacts WHERE job_id=? AND requirement_key='tailored_resume' ORDER BY revision DESC LIMIT 1", (job['id'],)).fetchone()
-    if row and _matches_sources(row, fingerprint):
+    cached = row and _matches_sources(row, fingerprint)
+    if cached:
         document = _document(row)
         validate(store, job, document)
-        return document
+        if not _retry_rewrite(store,row):return document
     content = assemble(sources)
     confirmed = copy.deepcopy(content)
     # Rewrite every selected line first, then fit the page with the wording that will be printed.
     rewriting = rewrite(store, sources, content, provider) if sources['rewrite'] else {'status': 'not_enabled', 'detail': '', 'lines': []}
+    if cached and rewriting['status']=='model_unavailable':
+        return document
     try:
         data,text,_ = _fit(content,sources['style'])
     except Blocked as error:

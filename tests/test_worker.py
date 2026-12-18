@@ -573,3 +573,22 @@ def test_disabled_ats_never_consumes_detail_reads_or_application_attempts(store,
     assert result['reasons']=={'ats_out_of_scope':1}
     assert not store.db.execute('SELECT 1 FROM job_holds WHERE job_id=?',(job['id'],)).fetchone()
     assert store.db.execute('SELECT status FROM jobs WHERE id=?',(job['id'],)).fetchone()[0]=='discovered'
+
+
+def test_quota_defers_only_model_dependent_jobs_and_rotates(store,job,package):
+    postings=_ashby_postings(store,job,3)
+    ids={p['id'] for p in postings}
+    visited=[]
+    class Limited(_outcome_browser(package,set(),visited)):
+        def apply(self,posting,live=True):
+            if posting['id']=='ashby0':
+                visited.append(posting['id'])
+                raise Blocked('provider_rate_limited')
+            return super().apply(posting,live)
+    result=cycle(store,Path('.'),discover=False,browser_factory=Limited,job_ids=ids,max_attempts=2)
+    assert visited==['ashby0','ashby1'] and result['confirmed']==1
+    assert result['reasons']['provider_rate_limited']==1
+    visited.clear()
+    result=cycle(store,Path('.'),discover=False,browser_factory=_outcome_browser(package,set(),visited),job_ids=ids)
+    assert visited==['ashby2','ashby0'] and result['confirmed']==2
+    assert not store.db.execute("SELECT * FROM job_holds WHERE reason='provider_rate_limited'").fetchall()

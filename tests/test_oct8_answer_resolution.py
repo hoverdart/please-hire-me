@@ -339,3 +339,13 @@ def test_lever_generic_instruction_uses_one_question_card_heading_only(store):
         assert fields[0]['options']==['Website','Other']
         assert fields[1]['label']=='Other source details'
         assert fields[2]['label']==fields[3]['label']=='Select One'
+
+
+def test_required_identity_question_respects_only_explicit_decline_preference(store,job):
+    f=field('I identify as transgender:*','radio',['No','Yes',"I don't wish to answer"])
+    store.put_facts({'gender':'Male'})
+    with pytest.raises(Blocked):resolve(store,job['host'],f,context=job)
+    store.put_facts({'decline_unanswered_demographics':'Yes'})
+    assert resolve(store,job['host'],f,context=job)['value']=="I don't wish to answer"
+    assert resolve(store,job['host'],{**f,'required':False},context=job) is None
+    with pytest.raises(Blocked):resolve(store,job['host'],{**f,'options':['No','Yes']},context=job)

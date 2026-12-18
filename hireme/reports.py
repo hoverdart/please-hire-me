@@ -199,7 +199,8 @@ def queue_report(store, run_id):
                      'Not submitted — review the saved result' if detail['outcome']=='not_submitted' else
                      closed if expired else
                      waiting if detail.get('reason') in WAIT_REASONS else
-                     'Waiting for the model allowance — retried automatically' if detail.get('reason') == 'model_budget_exhausted' and not manual_questions else
+                     'Waiting for the model allowance — retried automatically' if detail['outcome']=='blocked'
+                     and detail.get('reason') in {'model_budget_exhausted','provider_rate_limited'} and not manual_questions else
                      'Blocked — review or apply manually' if detail['outcome'] == 'blocked' else
                      'Other outcomes — review before retrying')
             questions = [] if expired else _questions(store, job_id)
