@@ -100,6 +100,9 @@ def _role_matches(title,text):
         # A complete role phrase is required. "Software Engineer" cannot
         # consume "Senior Software Engineer" or "Software Engineer Intern".
         prefix=(not before or re.search(r'\b(?:(?:application|candidacy|appl(?:ied|ying))\s+(?:for|to)(?:\s+(?:the|our|a|an))?|(?:position|role)\s+(?:of|as)|your application)$',before)
+                # Lever receipts may put the sole role identity between
+                # "submitting your application to be a" and "at <company>".
+                or re.search(r'\b(?:thank you|thanks) for submitting your application to be an?$',before)
                 or re.fullmatch(_TIMED_APPLY+r' (?:for|to)(?: (?:the|our|a|an))?',
                                 _normalized(re.split(r'[.!?;]',text[:match.start()])[-1])))
         boundary=bool(re.match(r'''^[\s)\]}"']*(?:[.!?;]|[,:]\s+(?:and|but|we|our|you|your|please|thank|thanks)\b)''',text[match.end():]))

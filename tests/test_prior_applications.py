@@ -45,6 +45,24 @@ def test_old_external_application_is_held_without_inventing_a_local_submission(s
     assert not store.db.execute('SELECT 1 FROM model_requests').fetchone()
 
 
+@pytest.mark.parametrize('article,title',[
+    ('a','Software Engineer, Internship - Data Connectors'),
+    ('an','Engineering Intern - Data Platform'),
+])
+def test_lever_receipt_to_be_an_exact_role_holds_only_that_role(store,optiver,article,title):
+    job={**optiver,'title':title}
+    store.upsert_job(job)
+    body=(f'Thank you for submitting your application to be {article} {title} at Optiver. '
+          'Our team is reviewing your application.')
+    assert prior.ingest(store,mail(job,subject='Your application has been received!',body=body))
+    with pytest.raises(Blocked,match='prior_application_email'):
+        store._check_budget(job,store.settings())
+    for other in (title.split(' - ')[0],title+' II',title.split(' - ')[0]+' - Query Engines'):
+        assert not prior.matches(store,{**job,'title':other})
+    assert not prior.matches(store,{**job,'company':'Other'})
+    assert not store.db.execute('SELECT 1 FROM applications').fetchone()
+
+
 def test_receipt_with_appreciation_for_an_exact_role_is_detected(store,optiver):
     body=(f'Thank you for your interest in a future with Optiver. We appreciate you taking the time '
           f'to apply for the {optiver["title"]} position. Our team will review your qualifications.')
