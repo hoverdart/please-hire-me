@@ -29,6 +29,14 @@ EMPLOYEE_REFERRAL_FOLLOWUP = re.compile(
     re.I,
 )
 
+def communication_preference(field):
+    # A channel opt-in can link to the very same policies as an application
+    # agreement. The choice itself needs a separate applicant preference.
+    controls = ' '.join((field['label'], *(s for s in field.get('options') or [] if isinstance(s,str))))
+    return bool(re.search(r'\b(?:marketing|promotional|newsletter|job alerts?|SMS|text messages?|WhatsApp)\b',
+                          controls, re.I))
+
+
 def requires_application_approval(field):
     if field.get('application_agreement_job'):
         return True
@@ -69,6 +77,8 @@ def availability_conflict(field, job):
 
 def protected_from_model(field):
     label=field['label']
+    if communication_preference(field) and re.search(r'\b(?:consent|receive|receiving|opt[ -]?in|sign up)\b',label,re.I):
+        return True
     if (OFFICE_COMMUTE.search(label) or SENSITIVE_IDENTITY.fullmatch(label.strip())
             or DESIRED_TOTAL_COMPENSATION.fullmatch(label.strip())
             or FLEXIBLE_START_CHOICES.fullmatch(label.strip()) or APPLICANT_VIDEO_LINK.search(label)):
@@ -120,6 +130,9 @@ def model_derivable(field):
     both before anything is cached.
     """
     if not protected_from_model(field):return False
+    if communication_preference(field) and (requires_application_approval(field)
+            or re.search(r'\b(?:consent|receive|receiving|opt[ -]?in|sign up)\b',field['label'],re.I)):
+        return False
     text=' '.join((field['label'],field.get('help_text') or ''))
     if APPLICANT_VIDEO_LINK.search(field['label']) or NEVER_MODEL.search(text):return False
     # Pay answers come only from the confirmed salary fact, deterministically.

@@ -28,7 +28,7 @@ def _answer(field, value, revisions, job):
 def employer_application_terms(field, job, facts):
     """Use the applicant's standing approval on the current acceptance control."""
     from .answers import REFUSE, page_requires_manual_work
-    from .field_context import requires_application_approval
+    from .field_context import communication_preference, requires_application_approval
     revisions = _revisions(facts, 'accept_employer_application_terms')
     options = field.get('options', [])
     control = field.get('type')
@@ -50,7 +50,7 @@ def employer_application_terms(field, job, facts):
     # Optional marketing preferences are separate controls even on a page
     # that links the employer's terms. The main application agreement can
     # itself include disclosures such as a background check or arbitration.
-    if re.search(r'\b(?:marketing|promotional|newsletter|job alerts?|SMS|text messages?)\b',label,re.I):
+    if communication_preference(field):
         return None
     affirmative = (
         r'(?:yes|accept(?:ed)?|agree[d]?|acknowledged?|consent|confirm(?:ed)?|i do)(?:[.!])?|'
