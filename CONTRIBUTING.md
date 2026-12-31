@@ -67,3 +67,5 @@ The frontend is framework-free and has no runtime build step. Keep `hireme/stati
 Update the relevant [guide](docs/README.md) when commands or user behavior change. Keep installation concise in the README, everyday tasks in the user guide, and Pi operations in the Pi guide. Put current verification limits in release status rather than appending dated development transcripts to user documentation. Private runtime reports remain outside Git.
 
 [PRODUCT.md](PRODUCT.md) and [DESIGN.md](DESIGN.md) describe product and visual conventions. Historical repair reports and retired helpers are available in Git history.
+
+Run `python scripts/audit_dependencies.py` with the same tooling environment to also check the temporary [Pillow applicability assessment](SECURITY.md#dependency-review-on-december-31-2026). The raw pip-audit command above still reports the upstream finding.
