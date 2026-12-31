@@ -10,7 +10,7 @@ from .field_context import (APPLICANT_VIDEO_LINK, DESIRED_TOTAL_COMPENSATION, EM
 from .answer_context import GENERIC_WORK_COUNTRY, employment_country_question, work_country_location, us_city_location
 
 # Bump when deterministic resolution changes so unattempted holds can recheck.
-AUTOMATIC_ANSWER_VERSION=52
+AUTOMATIC_ANSWER_VERSION=53
 ROLE_START_QUESTION = re.compile(
     r'(?:(?:when can you start|when (?:are you|would you be) available to start)'
     r'(?: (?:the|this) (?:new )?(?:role|position|job))?'
@@ -1223,16 +1223,27 @@ def _finra_license_followup(label,context):
     return bool(previous and field_key(previous[-1]['field']['label'])=='finra_registered')
 
 
+def widget_key(field):
+    """An Ashby city lookup needs the full place to disambiguate names."""
+    key=field_key(field['label'])
+    if (key=='city' and field.get('type')=='combobox' and field.get('ashby_path')
+            and field.get('ashby_entry_id') and re.fullmatch(
+                r'city where you (?:currently )?(?:live|reside)[? *✱:]*',field['label'].strip(),re.I)):
+        return 'location'
+    return key
+
+
 def _role_start_key(context):
     if not context.get('title'):return None
     from .policy import employment_kind
     return {'internship': 'internship_start', 'new-grad': 'fulltime_start'}.get(employment_kind(context))
 
 
-def _field_fact_key(store,label,context):
+def _field_fact_key(store,field,context):
+    label=field['label']
     if ROLE_START_QUESTION.fullmatch(' '.join(label.split())):
         return _role_start_key(context)
-    key=field_key(label)
+    key=widget_key(field)
     if key in {'internship_start','internship_end'}:
         from .policy import employment_kind
         if not context.get('title') or employment_kind(context)!='internship':return None
@@ -1765,6 +1776,17 @@ def resolve(store, host, field, provider=None, context=None):
     if field.get('type')=='combobox' and not options:
         if field.get('required') or field.get('value'):raise Blocked('unsupported_widget',label+' — dropdown options were not available for validation')
         return None
+    city_lookup=field_key(label)=='city' and widget_key(field)=='location'
+    if city_lookup:
+        # A city name alone can match multiple places. Only the complete
+        # confirmed location can select an official provider object.
+        facts=store.facts()
+        location=facts.get('location',{}).get('value','')
+        city=facts.get('city',{}).get('value','')
+        if ',' not in location or city and location.split(',')[0].strip().casefold()!=city.strip().casefold():
+            if field.get('required') or field.get('value'):raise Blocked('missing_fact',label)
+            return None
+        provider=None
     pending_binding=None
     from .materials import writing_context,writing_context_hash
     source_hash=writing_context_hash(store,context)
@@ -1846,7 +1868,7 @@ def resolve(store, host, field, provider=None, context=None):
     # Chronological confirmations still use the current confirmed dates.
     from .page_answers import cached as page_cached
     stale_writing=None
-    writing=None if protected or exact_name or exact_date or explicit_year or student_confirmation or graduation_confirmation or saved else (page_cached(store,host,field,context) or store.writing_answer(host,label,options))
+    writing=None if protected or city_lookup or exact_name or exact_date or explicit_year or student_confirmation or graduation_confirmation or saved else (page_cached(store,host,field,context) or store.writing_answer(host,label,options))
     if writing:
         try:
             _validate_writing(store,writing)
@@ -1867,7 +1889,7 @@ def resolve(store, host, field, provider=None, context=None):
         return None
     key=None;template=None;derived=student_confirmation;draft_rejection=None
     if saved:
-        exact=_field_fact_key(store,label,context)
+        exact=_field_fact_key(store,field,context)
         if field.get('section')=='education' and re.fullmatch(r'(start|end) date (month|year)\s*\*?',label,re.I):
             exact='college_start' if label.lower().startswith('start') else 'graduation'
         legacy_literal=not saved['fact_key'] and not store.db.execute('SELECT 1 FROM question_contexts WHERE id=?',(saved['id'],)).fetchone()
@@ -1893,7 +1915,7 @@ def resolve(store, host, field, provider=None, context=None):
         provenance=({'fact_key':key,'revision':fact['revision']} if key and fact['value']!=saved['value']
                     else {'answer_id':saved['id'],'revision':saved['revision']})
     else:
-        key=None if student_confirmation else _field_fact_key(store,label,context)
+        key=None if student_confirmation else _field_fact_key(store,field,context)
         if key and not _compatible_field(key,field,context):raise Blocked('mapping_review',label)
         if key=='name_pronunciation' and key not in store.facts():
             derived=_context_pronunciation(store,field)

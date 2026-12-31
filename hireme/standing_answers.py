@@ -181,6 +181,37 @@ def weekly_hours(store, field):
     return _answer(value, facts) if value else None
 
 
+def part_time_hours(store, field, job):
+    from .policy import employment_kind
+    if (field.get('help_text') or field.get('type') in ('checkbox-group', 'checkbox') or field.get('multiple')
+            or not re.fullmatch(r'Are you able to work part-time \(up to 20 hours per week\) or full-time '
+                                r'\(up to 40 hours per week\)\?', _label(field), re.I)
+            or 'part-time' not in store.settings()['seniority'] or employment_kind(job)!='part-time'):
+        return None
+    facts = _facts(store, 'max_weekly_hours')
+    options = field.get('options', [])
+    part = _one(options, r'part-time \(up to 20 hours per week\)')
+    if (not facts or not part or len(options)!=2 or not _one(options, r'full-time \(up to 40 hours per week\)')
+            or not re.fullmatch(r'\d\d',facts['max_weekly_hours']['value'])
+            or int(facts['max_weekly_hours']['value']) < 20):
+        return None
+    return _answer(part, facts, posting=digest([job.get('url'), job.get('title')]))
+
+
+def application_text_updates(store, field, job):
+    """Only the named employer's status and scheduling updates for this role."""
+    match = re.fullmatch(r'Select YES to receive quick text messages from ([\w& .-]{2,64}) regarding interview scheduling, '
+                         r'status updates, and logistics for this role\. \(Message frequency varies\. Standard text rates apply\. '
+                         r'Opt out anytime by replying STOP\.\)', _label(field), re.I)
+    if (not match or field.get('help_text') or not job.get('company')
+            or store.company(job['company']) != store.company(match[1])
+            or sorted(field.get('options', []))!=['No','Yes']):
+        return None
+    facts = _facts(store, 'sms')
+    if facts and facts['sms']['value'] in ('Yes','No'):
+        return _answer(facts['sms']['value'], facts)
+
+
 def self_relocation(store, field, job):
     """Relocating without assistance when the posting is elsewhere."""
     options = field.get('options', [])
@@ -519,5 +550,6 @@ def derived_answer(store, field, job):
         answer = rule(store, field)
         if answer:
             return answer
-    return (self_relocation(store, field, job) or relocate_to_posting(store, field, job)
+    return (application_text_updates(store, field, job) or part_time_hours(store, field, job)
+            or self_relocation(store, field, job) or relocate_to_posting(store, field, job)
             or annual_compensation(store, field, job))

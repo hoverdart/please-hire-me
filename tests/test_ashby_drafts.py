@@ -1332,11 +1332,15 @@ for(const [command,payload] of Object.entries({lookup,save})){
         assert d.failed is (mode=='wrong_ack')
 
 
-def location_draft(store,job,package,*,observe=True,restored=None,region=False,unfiltered=False):
+def location_draft(store,job,package,*,observe=True,restored=None,region=False,unfiltered=False,city=False):
     from hireme.answers import resolve
     d,ashby=draft(store,job,package)
     label='Which state, province, or region do you currently live in?' if region else 'Location'
     choice='California, United States' if region else LOCATION
+    if city:
+        label='City where you currently live'
+        choice='Madison, WI'
+        store.put_facts({'location':choice,'city':'Madison'})
     types=None if unfiltered else ['Region','City','Country'] if region else ['City']
     if region:store.put_facts({'state':'CA'})
     field={'index':0,'indices':[0],'label':label,'type':'combobox','required':True,
@@ -1349,7 +1353,7 @@ def location_draft(store,job,package,*,observe=True,restored=None,region=False,u
         'field':{'path':'_systemfield_location','title':label,'type':'Location','locationTypes':types},
         'fieldValue':{'value':restored} if restored else None})
     d._remember_form(saved)
-    variables={'text':'California' if region else 'Berkeley'}
+    variables={'text':'Madison' if city else 'California' if region else 'Berkeley'}
     if not unfiltered: variables['locationTypes']=types
     read=SimpleNamespace(method='POST',url='https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiAutocompleteGeoLocation',
         post_data=json.dumps({'operationName':'ApiAutocompleteGeoLocation','query':LOCATION_QUERY,'variables':variables}))
@@ -1357,6 +1361,21 @@ def location_draft(store,job,package,*,observe=True,restored=None,region=False,u
         {'providerLocationId':'fixture-country'},{'providerLocationId':'fixture-city'}]}]}}}
     if observe:d.observe_locations(read,SimpleNamespace(status=200,json=lambda:result))
     return d,proof,read,result
+
+
+def test_city_question_binds_the_official_city_provider_id(store,job,package):
+    d,proof,_,_=location_draft(store,job,package,city=True)
+    d.enable(None,proof['answers'],proof)
+    value={'text':'Madison, WI','providerLocationId':'fixture-city'}
+    r,data=request(value,path='_systemfield_location')
+    assert d.allow(r,data,'city')
+
+
+def test_city_question_rejects_country_only_metadata(store,job,package):
+    d,proof,_,_=location_draft(store,job,package,city=True)
+    d.forms[RENDER]['entries']['_systemfield_location']['locationTypes']=['Country']
+    with pytest.raises(Blocked,match='did not request a city'):
+        d.enable(None,proof['answers'],proof)
 
 
 def test_location_object_requires_official_choice_and_exact_save_ack(store,job,package):

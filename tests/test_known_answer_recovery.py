@@ -93,3 +93,69 @@ def test_office_declines_and_additional_conditions_stay_unanswered():
     facts = {key:{'value':'Yes','revision':1} for key in ('onsite','advertised_work_schedule')}
     for label in ('Are you unable to work onsite four days per week?', 'Can you work onsite 3 days a week without a stipend?'):
         assert not office_attendance(question(label,['Yes','No']),{},facts,{})
+
+
+@pytest.mark.parametrize('choice',['Yes','No'])
+def test_sms_is_limited_to_the_named_employer_and_this_application(store,job,choice):
+    store.put_facts({'sms':choice})
+    context={**job,'company':'Example'}
+    label=('Select YES to receive quick text messages from Example regarding interview scheduling, status updates, '
+           'and logistics for this role. (Message frequency varies. Standard text rates apply. Opt out anytime by replying STOP.)*')
+    field=question(label,['Yes','No'])
+    answer=resolve(store,job['host'],field,context=context)
+    assert answer['value']==choice
+    assert 'sms' in answer['provenance']['derived_from']
+    assert not derived_answer(store,field,{**context,'company':'Other'})
+    assert not derived_answer(store,{**field,'label':label.replace('logistics','marketing')},context)
+    assert not derived_answer(store,{**field,'help_text':'Also receive promotions'},context)
+
+
+def test_hours_choose_part_time_only_for_a_part_time_posting(store,job,package):
+    options=['Part-Time (up to 20 hours per week)', 'Full-Time (up to 40 hours per week)']
+    field=question('Are you able to work part-time (up to 20 hours per week) or full-time (up to 40 hours per week)?*',options)
+    context={**job,'title':'Part-time Engineer'}
+    store.put_facts({'max_weekly_hours':'20'})
+    store.update_settings({'seniority':['part-time']})
+    answer=resolve(store, job['host'], field, context=context)
+    assert answer['value']==options[0]
+    package.update(answers=[answer],steps=[],facts_hash=digest(store.facts()))
+    validate_package(store,context,package)
+    assert not derived_answer(store,field,{**job,'title':'New Grad Engineer'})
+    assert not derived_answer(store,{**field,'multiple':True},context)
+    store.put_facts({'max_weekly_hours':'15'})
+    assert not derived_answer(store,field,context)
+
+
+def test_ashby_city_lookup_inspects_and_preserves_the_city_selection(store,job):
+    from hireme.browser import Browser
+    from hireme.answers import widget_key
+    store.put_facts({'location':'Madison, WI','city':'Madison'})
+    label='City where you currently live'
+    with Browser(store) as browser:
+        browser.current_host='jobs.ashbyhq.com'
+        browser.page.set_content("""
+        <div data-field-path="place" data-field-entry-id="field_01">
+          <label for="place">City where you currently live</label>
+          <input id="place" required role="combobox" aria-controls="places" class="ashby-application-form-input-autocomplete">
+          <div id="places" role="listbox"></div>
+        </div>
+        <script>
+          const city=document.getElementById('place'), menu=document.getElementById('places');
+          city.oninput=()=>{menu.innerHTML=city.value.startsWith('Madison')
+            ? '<div role="option">Madison, AL</div><div role="option">Madison, WI</div>' : ''};
+          menu.onclick=e=>{city.value=e.target.textContent;city.dataset.selected='true'};
+        </script>""")
+        field,=browser._snapshot()
+        assert widget_key(field)=='location'
+        assert field['options']==['Madison, AL','Madison, WI']
+        answer=resolve(store,browser.current_host,field,context=job)
+        assert answer['value']=='Madison, WI' and answer['provenance']['fact_key']=='location'
+        from hireme.ats_widgets import select_combobox_exact
+        control=browser._control(field)
+        select_combobox_exact(browser,control,field,answer['value'])
+        assert control.get_attribute('data-selected')=='true'
+        assert browser._snapshot(inspect_locations=False)[0]['value']=='Madison, WI'
+    assert widget_key(question(label))=='city'
+    store.put_facts({'city':'Another City'})
+    with pytest.raises(Blocked,match='missing_fact'):
+        resolve(store,'jobs.ashbyhq.com',field,context=job)

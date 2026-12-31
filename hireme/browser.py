@@ -9,7 +9,7 @@ import time
 from urllib.parse import urlsplit, parse_qsl
 
 from . import form_interaction
-from .answers import resolve,page_requires_manual_work,manual_work_detail,field_key
+from .answers import resolve,page_requires_manual_work,manual_work_detail,field_key,widget_key
 from .discovery import ATS_HOSTS,PORTAL_HOSTS
 from .util import ASHBY_TENANT,Blocked,digest,private_dir,public_host,safe_document,textarea_value
 
@@ -1279,7 +1279,7 @@ class Browser:
             self.store.checkpoint()
             if f['type']=='combobox':
                 el=self._control(f)
-                if not inspect_locations and field_key(f['label'])=='location' and f.get('ref',{}).get('tag')=='input':
+                if not inspect_locations and widget_key(f)=='location' and f.get('ref',{}).get('tag')=='input':
                     # Searching again can clear the provider ID even if we
                     # restore the same displayed text. Read the selected value.
                     f['value']=el.input_value()
@@ -1292,7 +1292,7 @@ class Browser:
                 try:
                     self._open_combobox(el); self.page.wait_for_timeout(200)
                     menu=self._menu(el)
-                    key=field_key(f['label'])
+                    key=widget_key(f)
                     state_lookup=key=='state' and self.current_host=='jobs.ashbyhq.com'
                     if key not in ('school','location') and not state_lookup:
                         # ATS dropdowns may hydrate after opening. An empty early
@@ -1823,7 +1823,7 @@ class Browser:
                 apply.click();self._wait_ready();continue
             if self.ashby_draft and live and not self.ashby_verification_ready:
                 self._await_ashby_verification_client(job)
-            dropdowns=[f for f in fields if f['type']=='combobox' and field_key(f['label']) not in ('school','location')]
+            dropdowns=[f for f in fields if f['type']=='combobox' and widget_key(f) not in ('school','location')]
             if len(dropdowns)>=2 and not any(f['options'] for f in dropdowns):
                 raise Blocked('posting_fetch_failed','No dropdown on the application loaded its choices; nothing was submitted')
             from .greenhouse_submission import HOSTS as greenhouse_hosts, employment_answers

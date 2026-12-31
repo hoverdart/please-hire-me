@@ -365,6 +365,10 @@ class AshbyDraft:
                 value=[{'canonicalSchoolId':next(iter(choices)),'schoolName':value}]
             elif kind=='combobox' and metadata.get('type')=='Location':
                 fact_key=answer.get('provenance',{}).get('fact_key')
+                types=metadata.get('locationTypes')
+                if (field_key(field['label'])=='city' and types is not None
+                        and (not isinstance(types,list) or 'City' not in types)):
+                    raise Blocked('ashby_draft_unsupported','The provider did not request a city')
                 region=(fact_key=='state' and field_key(field['label'])=='state'
                         and 'Region' in (metadata.get('locationTypes') or []))
                 if fact_key!='location' and not region:
