@@ -720,12 +720,18 @@ class Store:
         settings = self.settings() if settings is None else settings
         normalize = company_normalizer(settings['company_aliases'])
         where = '' if states is None else ' WHERE a.state IN (' + ','.join('?' for _ in states) + ')'
-        rows = self.db.execute('''SELECT a.id,a.job_id,a.company_key,a.state,a.created,a.attempted,j.company,j.title,
+        rows = self.db.execute('''SELECT a.id,a.job_id,a.company_key,a.state,a.created,a.attempted,j.company,j.title,j.url,
             json_extract(j.payload,'$.location') AS location
             FROM application_records a LEFT JOIN jobs j ON j.id=a.job_id''' + where, () if states is None else states)
         history = []
+        from .peer import board_name
         for row in rows:
             entry = dict(row)
+            url=entry.pop('url')
+            if url and settings['peer_coordination']['enabled']:
+                # A tenant can only tighten limits. It does not establish a
+                # prior relationship for an employer-specific question.
+                entry['limit_board']=normalize(board_name(url))
             keys = {row['company_key'], normalize(row['company_key'])}
             if row['company']: keys.add(normalize(row['company']))
             entry['company_keys'] = keys
@@ -737,6 +743,12 @@ class Store:
         from .application_evidence import ats_for
         if s['allowed_application_ats'] and ats_for(job['url']) not in s['allowed_application_ats']:
             raise Blocked('ats_out_of_scope','This ATS is outside the enabled application scope')
+        board=''
+        if s['peer_coordination']['enabled']:
+            from .peer import board_name, skip_reason
+            reason=skip_reason(self,job,s)
+            if reason:raise Blocked(reason,'Another worker may already be handling this posting')
+            board=self.company(board_name(job['url']),s)
         if s['uncertain_application_scope']=='posting':
             prior=self.db.execute("SELECT id FROM applications WHERE job_id=? AND state!='prepared'",(job['id'],)).fetchone()
             if prior and prior['id']!=application_id:
@@ -792,14 +804,17 @@ class Store:
                 'title':row['title'],'location':row['location'],
             })
             record['company_keys'].add(self.company(row['company'],s))
+            if board and self.company(board_name(row['url']),s)==board:record['limit_board']=board
         all_active.extend(manual.values())
-        active=[row for row in all_active if ck in row['company_keys']]
+        def same_company(row):
+            return ck in row['company_keys'] or bool(board and board==row.get('limit_board'))
+        active=[row for row in all_active if same_company(row)]
         if any(r["state"]=="awaiting_verification" for r in active):
             raise Blocked("company_verification_pending","Complete the earlier application verification first")
         if any(r["state"]=='submitting' or r['state']=='unknown' and s['uncertain_application_scope']=='company' for r in active):
             raise Blocked("company_uncertain","Another submission is in progress, or the configured company-wide uncertainty policy requires reconciliation")
         spam_ids={row[0] for row in self.db.execute("SELECT id FROM application_records WHERE state='not_submitted' AND LOWER(confirmation) LIKE '%possible spam%'")}
-        if any(row['id'] in spam_ids and ck in row['company_keys']
+        if any(row['id'] in spam_ids and same_company(row)
                 and not permits(self,row,job['id'],application_id)
                 for row in self.application_history(s,('not_submitted',))):
             raise Blocked('company_submission_rejected','An earlier submission was rejected as possible spam; complete manually or explicitly review the earlier attempt')
@@ -815,7 +830,7 @@ class Store:
         daily=[r for r in all_active if datetime.fromisoformat(r["attempted"] or r["created"]).astimezone(ZoneInfo(s["timezone"])).date()==local_day]
         if len(daily)>=s["max_per_day"]:
             raise Blocked("daily_limit")
-        if s["company_cooldown_days"] and any(ck in r['company_keys'] for r in daily):
+        if s["company_cooldown_days"] and any(same_company(r) for r in daily):
             raise Blocked("company_same_day")
         if s["company_cooldown_days"]:
             cutoff=datetime.now(timezone.utc)-timedelta(days=s["company_cooldown_days"])

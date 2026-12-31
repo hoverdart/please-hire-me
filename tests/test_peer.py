@@ -239,3 +239,99 @@ def test_busy_worker_cannot_bury_peer_snapshot(pair):
 
     assert peer.receive(alpha,Targeted(box))==['beta']
     assert peer.receive(alpha,Targeted(box))==[]
+
+
+@pytest.mark.parametrize('path',[
+    'job-boards.greenhouse.io/{}/jobs/312',
+    'boards.greenhouse.io/embed/job_app?token=312&for={}',
+    'jobs.ashbyhq.com/{}/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/application',
+    'jobs.lever.co/{}/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/apply',
+    '{}.wd1.myworkdayjobs.com/careers/job/Town/Software-Engineer_ABC',
+    'apply.workable.com/{}/j/AB12CD34/apply/',
+])
+def test_different_feed_labels_cannot_create_two_owners(pair, path):
+    from hireme.util import Blocked
+    from hireme.discovery import posting as official
+    alpha,beta,box=pair
+    board=company_owned_by('alpha')
+    url='https://'+path.format(board)
+    job=official(url,board,'Firmware Intern','Sacramento','test','Coding')
+    other={**job,'company':company_owned_by('beta'),'source':'alternate'}
+    alpha.upsert_job(job)
+    beta.upsert_job(other)
+    exchange(beta,alpha,box)
+    exchange(beta,box)
+    assert peer.skip_reason(alpha,job) is None
+    assert peer.screening_filter(beta,beta.settings())(other)=='peer_owned'
+    assert peer.skip_reason(beta,other)=='peer_owned'
+    with pytest.raises(Blocked,match='peer_owned'):
+        beta._check_budget(other,beta.settings())
+    applied(alpha,job,'unknown')
+    exchange(alpha,beta,box)
+    assert peer.skip_reason(beta,other)=='peer_applied'
+
+
+def test_board_role_claim_survives_changed_company_and_posting(pair):
+    from hireme.discovery import posting as official
+    from hireme.util import Blocked
+    alpha,beta,box=pair
+    board=company_owned_by('alpha')
+    def make(name,number):
+        return official(f'https://job-boards.greenhouse.io/{board}/jobs/{number}',
+                        name,'Firmware Intern','Sacramento','test','Coding')
+    first=make('Example Robotics',111)
+    second=make('Example Automation',222)
+    alpha.upsert_job(first)
+    alpha.upsert_job(second)
+    applied(alpha,first)
+    exchange(beta,alpha,box)
+    exchange(beta,box)
+    assert peer.skip_reason(beta,second)=='peer_applied'
+    assert peer.skip_reason(beta,{**second,'title':'Different Role'})=='peer_owned'
+    with pytest.raises(Blocked,match='duplicate_role'):
+        alpha._check_budget(second,alpha.settings())
+    assert alpha.company(second['company']) not in alpha.application_history()[0]['company_keys']
+    with pytest.raises(Blocked,match='company_limit'):
+        alpha._check_budget({**second,'title':'Different Role'},{**alpha.settings(),'max_per_company':1})
+
+
+def test_explicit_alias_applies_to_official_board_before_partition(pair):
+    alpha,beta,box=pair
+    name=company_owned_by('beta')
+    for each in (alpha,beta):
+        each.update_settings({'company_aliases':{company_owned_by('alpha'):name}})
+    exchange(alpha,beta,box)
+    exchange(alpha,box)
+    label=company_owned_by('alpha')
+    url=f'https://job-boards.greenhouse.io/{label}/jobs/21'
+    job={'company':'Unrelated Feed Name','title':'Engineer','url':url}
+    assert peer.skip_reason(alpha,job)=='peer_owned'
+    assert peer.skip_reason(beta,job) is None
+    assert not peer.board_name('https://not-an-ats.invalid/fake/jobs/42')
+
+
+@pytest.mark.parametrize('offset,legacy',[(0,False),(5,False),(0,True)])
+def test_server_time_ties_never_erase_an_earlier_unknown(pair,offset,legacy):
+    from datetime import datetime, timezone
+    alpha,beta,box=pair
+    first=posting(beta,'prior')
+    second=posting(beta,'current')
+    applied(beta,first,'unknown')
+    initial=peer.publish(beta,Client(box))
+    millis=int(time.time()-10)*1000+220
+    box.messages[initial]['internalDate']=str(millis)
+    assert peer.receive(alpha,Client(box))==['beta']
+    if legacy:
+        stamp=datetime.fromtimestamp(millis/1000,timezone.utc).isoformat(timespec='seconds')
+        alpha.db.execute('UPDATE peer_snapshots SET received=?',(stamp,))
+    # Simulate a later self-report with a new claim. A stamp tie must
+    # preserve both sets even if the source no longer sends the older one.
+    if not offset:
+        beta.db.execute("UPDATE applications SET state='not_submitted' WHERE job_id=?",(first['id'],))
+    applied(beta,second)
+    updated=peer.publish(beta,Client(box))
+    box.messages[updated]['internalDate']=str(millis+offset)
+    assert peer.receive(alpha,Client(box))==['beta']
+    assert peer.skip_reason(alpha,first)=='peer_applied'
+    assert peer.skip_reason(alpha,second)=='peer_applied'
+    assert peer.receive(alpha,Client(box))==[]

@@ -158,7 +158,7 @@ Confirm history and documents in the dashboard. Restore the saved interval with 
 
 Two Pis on different networks can apply in parallel, which also spreads Workday traffic over two public IP addresses. They never share a ledger. Instead they coordinate through the applicant's Gmail account (applicant decision, 2026-12-05):
 
-- Each employer belongs to exactly one worker, chosen by a stable hash of the normalized company name. A worker skips other workers' employers (`peer_owned` in the run's screening skips).
+- Each recognized employer board belongs to one worker. The worker hashes the official board name after applying the configured company aliases. This keeps a posting with one worker even if two feeds spell the employer differently. Other postings use the normalized employer name. The other workers report `peer_owned` in their screening skips.
 - After each change, and at least every six hours, a worker mails itself a compressed list of every posting it submitted or may have submitted (subject `HireMeMaybe worker sync from <node>`). Every worker skips those postings, and the same role under another link (`peer_applied`). A Gmail filter on that subject can skip the inbox.
 - A worker applies nothing until every peer has published at least once (`peer_unverified`). This proves the peer runs the protocol. A peer silent for `stale_hours` has its employers taken over, except for the postings in its last list, and only after a successful mailbox read in that cycle.
 - Only messages carrying Gmail's SENT label, from and to the applicant, are read. A list can only suppress applications.
@@ -171,4 +171,4 @@ Set up both workers from one history. Pause the running worker, create a backup 
 s=Store(sys.argv[1]);s.update_settings({"peer_coordination":{"enabled":True,"node":sys.argv[2],"nodes":["second-sv","sv-pi"],"stale_hours":12}})' ~/.local/share/please-hire-me second-sv
 ```
 
-Confirm each worker's facts separately: facts are not copied between workers after the restore. Deploy fixes to both hosts with `scripts/deploy_pi.sh`.
+Confirm each worker's facts separately after the restore. Keep the node list and company aliases identical on both hosts. When changing ownership rules, stop both timers, wait for both service runs to finish, deploy the same revision to both hosts with `scripts/deploy_pi.sh`, refresh the peer lists and then restart the timers.

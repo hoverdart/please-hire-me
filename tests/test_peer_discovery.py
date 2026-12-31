@@ -134,3 +134,11 @@ def test_peer_saturated_new_prefix_resumes_at_next_ranked_posting(pair):
     local.event('screening_backlog_cursor', 'worker', cursor)
     second, _, _, _ = _application_ids(local, SCREENING_QUERY, (), [], **options)
     assert second == expected
+
+
+def test_board_owner_keeps_reading_when_the_label_would_be_left_to_a_peer(pair):
+    alpha,beta,box=pair
+    board_job(alpha,company_owned_by('beta'),company_owned_by('alpha'))
+    exchange(beta,box)
+    exchange(alpha,box)
+    assert discovery.peer_boards(alpha)==set()

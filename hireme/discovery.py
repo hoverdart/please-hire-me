@@ -227,8 +227,10 @@ def peer_boards(store):
         if slug and parts.hostname in BOARD_PREFIX:companies.setdefault((BOARD_PREFIX[parts.hostname],slug),set()).add(company)
     owned=set()
     for board,names in companies.items():
-        # Every employer seen on the board must belong elsewhere; a mixed board stays.
-        if all(left_to_peer(store,name,settings) for name in names):owned.add(board)
+        # A feed may label the same board differently on the two hosts.
+        # Never deprive the board's own worker of its source.
+        if (left_to_peer(store,board[1].replace('%20',' '),settings)
+                and all(left_to_peer(store,name,settings) for name in names)):owned.add(board)
     return owned
 
 
