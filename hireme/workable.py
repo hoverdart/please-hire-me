@@ -76,3 +76,37 @@ def decline_optional_cookies(page):
 def needs_full_date(placeholder, value):
     """Workable's date picker accepts only a typed MM/DD/YYYY date."""
     return (placeholder or '').strip().upper() == 'MM/DD/YYYY' and not re.fullmatch(r'\d{2}/\d{2}/\d{4}', value or '')
+
+
+def phone_widget(control):
+    """Read only this telephone control and its visible, separate calling code.
+
+    None means a plain input. An incomplete or ambiguous widget must not fall
+    back to a phone value from this or any other field.
+    """
+    return control.evaluate('''input => {
+        const widget = input.closest('.iti.iti--separate-dial-code');
+        if (!widget) return null;
+        const phones = widget.querySelectorAll('input[type="tel"]');
+        const codes = widget.querySelectorAll('.iti__selected-dial-code');
+        if (phones.length !== 1 || phones[0] !== input || codes.length !== 1) return {};
+        const code = codes[0];
+        if (!code.closest('.iti__selected-country') || code.closest('.iti') !== widget) return {};
+        if (!code.checkVisibility({opacityProperty:true, visibilityProperty:true})
+            || !code.offsetWidth || !code.offsetHeight) return {};
+        return {code:code.innerText.trim(), number:input.value};
+    }''')
+
+
+def national_phone(widget, approved):
+    """A confirmed +1 number has exactly ten digits beyond that calling code."""
+    if widget.get('code') != '+1' or not re.fullmatch(r'\+1[0-9]{10}', approved):
+        return None
+    return approved[2:]
+
+
+def phone_matches(widget, approved):
+    national = national_phone(widget, approved)
+    actual = widget.get('number', '')
+    return bool(national and re.fullmatch(r'[0-9 ().-]+', actual)
+                and re.sub(r'[ ().-]', '', actual) == national)
