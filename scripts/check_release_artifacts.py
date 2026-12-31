@@ -1,4 +1,4 @@
-"""Reject private files and unsafe members without reading applicant contents."""
+"""Check for private paths, unsafe members and missing test utilities in release archives."""
 from __future__ import annotations
 
 import argparse
@@ -14,7 +14,8 @@ PRIVATE_DIRECTORIES = {
     'integrations', '.git', '.venv', 'venv', '__pycache__',
 }
 PRIVATE_FILE = re.compile(
-    r'(?:\.env(?:\..*)?|ledger\.sqlite3(?:-.*)?|credentials\.json|token\.json|'
+    r'(?:CLAUDE\.md|AGENTS\.md|IMPLEMENTATION\.md|MIGRATION\.md|baseline-[0-9][^/]*\.md|'
+    r'\.env(?:\..*)?|ledger\.sqlite3(?:-.*)?|credentials\.json|token\.json|'
     r'profile\.json|settings\.json|answers\.md|dashboard-token\.json|'
     r'gmail-(?:client|token|account)\.json|client_secret[^/]*|[^/]+\.(?:pem|key))',
     re.IGNORECASE,
@@ -41,6 +42,21 @@ def validate(names):
         raise ValueError('Release artifact is empty')
 
 
+def _check_test_helpers(entries):
+    # Source distributions may have a versioned top-level directory.
+    # Require real files under the same package root as the included tests.
+    helpers = {
+        'test_ci_test_runner.py': 'run_ci_tests.py',
+        'test_dependency_audit.py': 'audit_dependencies.py',
+        'test_release_artifacts.py': 'check_release_artifacts.py',
+    }
+    files = {PurePosixPath(entry.name) for entry in entries if entry.isfile()}
+    for path in files:
+        if path.parent.name == 'tests' and path.name in helpers:
+            if path.parent.parent / 'scripts' / helpers[path.name] not in files:
+                raise ValueError('Source distribution is missing a test helper')
+
+
 def audit_archive(path):
     path = Path(path)
     if path.is_symlink() or not path.is_file():
@@ -61,6 +77,7 @@ def audit_archive(path):
             validate(entry.name for entry in entries)
             if any(not (entry.isfile() or entry.isdir()) for entry in entries):
                 raise ValueError('Distribution archive contains links or special files')
+            _check_test_helpers(entries)
 
 
 def main(argv=None):

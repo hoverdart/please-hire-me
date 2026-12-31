@@ -19,7 +19,7 @@ PATH='_systemfield_education_history'
 META={'path':PATH,'title':'Education History','type':'EducationHistory','isNullable':False,'isMany':False,
       'schoolName':'required','degree':'optional','major':'optional','startDate':'optional',
       'endDate':'optional','isRepeatable':True,'minRepeat':1,'maxRepeat':None}
-SCHOOL='University of California, Berkeley'
+SCHOOL='Fixture State University'
 SCHOOL_QUERY=(Path(__file__).parent/'fixtures/ashby-search-school.graphql').read_text()
 
 
@@ -30,7 +30,7 @@ def test_missing_canonical_school_is_a_mapping_hold(choices):
 
 def history(store,**changes):
     values={'institution':SCHOOL,'degree':'B.S.',
-        'field_of_study':'Electrical Engineering and Computer Sciences','start':'2025-08',
+        'field_of_study':'Computer Sciences and Electrical Engineering','start':'2025-08',
         'expected_end':'2028-05','current':True,**changes}
     return store.put_history_entry('education',{k:v for k,v in values.items() if v is not None},
                                    source='Applicant confirmation',confirmed=True)
@@ -45,7 +45,7 @@ def field():
 def test_history_month_precision_and_current_status_never_become_completed_degree_dates(store):
     row=history(store);answer=resolve(store,'jobs.ashbyhq.com',field())
     value=json.loads(answer['value'])[0]
-    assert value=={'schoolName':SCHOOL,'degree':'B.S.','major':'Electrical Engineering and Computer Sciences',
+    assert value=={'schoolName':SCHOOL,'degree':'B.S.','major':'Computer Sciences and Electrical Engineering',
                    'startDate':'2025-08-01','isCurrent':True}
     assert answer['provenance']['ashby_education_history'][0][:2]==[row['id'],1]
     assert resolve(store,'jobs.ashbyhq.com',field())==json.loads(json.dumps(answer))

@@ -325,7 +325,7 @@ def test_lever_checkbox_group_choices_do_not_become_a_single_declaration(store):
 
 def test_discipline_search_reaches_other_beyond_initial_menu(store, job):
     from hireme.browser import Browser
-    store.put_facts({'major': 'Electrical Engineering and Computer Sciences'})
+    store.put_facts({'major': 'Computer Sciences and Electrical Engineering'})
     with Browser(store, test_url='http://127.0.0.1:12345') as b:
         b.page.set_content('''<label for="discipline">Discipline*</label>
             <input id="discipline" role="combobox" aria-controls="menu" required>

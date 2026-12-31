@@ -1007,7 +1007,7 @@ LOCATION_QUERY=(Path(__file__).parent/'fixtures/ashby-autocomplete-location.grap
 LOCATION='Berkeley, California, United States'
 
 SCHOOL_QUERY=(Path(__file__).parent/'fixtures/ashby-search-school.graphql').read_text()
-SCHOOL='University of California, Berkeley'
+SCHOOL='Fixture State University'
 SCHOOL_PATH='_systemfield_education_history'
 
 
@@ -1182,7 +1182,7 @@ def school_draft(store,job,package,*,observe=True,restored=None,title='College/U
     d._remember_form(official)
     read=SimpleNamespace(method='POST',url='https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiSearchSchoolByCanonicalName',
         post_data=json.dumps({'operationName':'ApiSearchSchoolByCanonicalName','query':SCHOOL_QUERY,
-                             'variables':{'name':'Berkeley','organizationHostedJobsPageName':'acme'}}))
+                             'variables':{'name':'Fixture','organizationHostedJobsPageName':'acme'}}))
     result={'data':{'result':[{'id':'fixture-school','name':SCHOOL,'__typename':'CanonicalSchool'}]}}
     if observe:d.observe_schools(read,SimpleNamespace(status=200,json=lambda:result))
     return d,proof,read,result,official

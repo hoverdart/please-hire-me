@@ -842,7 +842,7 @@ def test_ten_job_email_regression_reuses_confirmed_facts_and_keeps_real_manual_b
         Posting('ashby', 'architect fixture', 'rejected'),
         Posting('greenhouse', 'akunacapital python fixture', questions=(('Street address', 'text'),)),
     ]
-    store.put_facts({'salary': '25/hr', 'school': 'University of California, Berkeley',
+    store.put_facts({'salary': '25/hr', 'school': 'Fixture State University',
                      'fulltime_start': '2028-05-19'})
     network = harness(store, monkeypatch, postings)
     approve_text(store, postings[1], waterloo, 'No')

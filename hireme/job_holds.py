@@ -103,6 +103,16 @@ def _lever_profile_repair(store,job,reason):
                for a in json.loads(row[0]).get('answers',[]))
 
 
+def _workable_phone_repair(store, job, reason):
+    if reason != 'browser_no_progress' or job.get('host') != 'apply.workable.com':
+        return False
+    # ready() separately fences submission history and unfinished remote writes.
+    row = store.db.execute("SELECT reason FROM jobs WHERE id=? AND status='blocked'", (job['id'],)).fetchone()
+    return bool(row and row[0] == (
+        'browser_no_progress: The browser action did not reach a verified result: '
+        'Fill approved answer for Phone (writes=0, acknowledgements=0, changed=True)'))
+
+
 def _greenhouse_choice_repair(store, job, reason):
     # The adaptive fallback can record browser_no_progress after a native
     # encoding failure. Recheck only unsent packages carrying survey choices.
@@ -309,6 +319,8 @@ def dependency(store, job, kind, reason=None, *, legacy_information=False, infor
     if reason=='ashby_draft_unsupported':
         from .ashby_drafts import VERSION
         data['ashby_draft']=VERSION
+    if _workable_phone_repair(store,job,reason):
+        data['workable_separate_dial_code']=1
     if _greenhouse_choice_repair(store,job,reason):
         data['greenhouse_choice_labels']=1
     if reason=='form_changed' and job.get('host')=='jobs.ashbyhq.com':

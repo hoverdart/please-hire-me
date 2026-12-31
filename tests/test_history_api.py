@@ -30,7 +30,7 @@ def request(base,path='/api/history',data=None,headers=None):
 
 
 def education(**overrides):
-    return {'revision':0,'kind':'education','values':{'institution':'University of California, Berkeley',
+    return {'revision':0,'kind':'education','values':{'institution':'Fixture State University',
         'degree':'BS','expected_end':'2028-05','current':True},'source':'Applicant checked enrollment record','confirmed':True,**overrides}
 
 

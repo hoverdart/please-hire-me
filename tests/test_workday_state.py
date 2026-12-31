@@ -180,7 +180,7 @@ def test_pause_then_resume_cannot_revive_a_workday_grant(store, wd_job):
 
 def test_education_expected_end_is_distinct_confirmed_history_and_never_infers_start(store):
     from hireme.workday_history import resolve_field, validate_answer
-    row=store.put_history_entry('education', {'institution':'University of California, Berkeley',
+    row=store.put_history_entry('education', {'institution':'Fixture State University',
         'current':True,'expected_end':'2028-05'},source='Applicant confirmed expected graduation',confirmed=True)
     field={'section':'education','history_entry_id':row['id'],'history_key':'expected_end',
         'label':'To (Actual or Expected) year','type':'number','options':[],'maxlength':-1}

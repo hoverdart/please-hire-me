@@ -178,3 +178,115 @@ def test_general_start_questions_use_the_confirmed_earliest_start(label):
     from hireme.answers import field_key
     assert field_key(label) == 'earliest_start'
     assert field_key('When can you start the internship?') == 'internship_start'
+
+
+def test_separate_calling_code_is_part_of_the_verified_phone(store):
+    from hireme.answers import resolve
+    from hireme.browser_agent import AdaptiveBrowser
+    from hireme.browser_observation import observe
+
+    store.put_facts({'phone': '+12025550142'})
+    with AdaptiveBrowser(store, test_url='http://127.0.0.1') as browser:
+        browser.job = workable_job()
+        browser.current_host = browser.job['host']
+        browser.page.set_content('''
+            <label for="tel">Phone</label>
+            <div class="iti iti--separate-dial-code">
+              <button type="button" class="iti__selected-country">
+                <span class="iti__selected-dial-code">+1</span></button>
+              <input id="tel" name="phone" type="tel" required>
+            </div>''')
+        field = observe(browser.page)['fields'][0]
+        answer = resolve(store, browser.job['host'], field, context=browser.job)
+        assert answer['provenance']['fact_key'] == 'phone'
+        assert answer['value'] == '+12025550142'
+        browser._fill_ui(answer)
+        phone = browser.page.locator('input')
+        assert phone.input_value() == '2025550142'
+        phone.fill('(202) 555-0142')
+        assert browser._matches(answer)
+        other = {**answer, 'value': '+12025550143'}
+        assert not browser._matches(other)
+        for bad in ('', '202555014', '12025550142', '2025550142 ext', '+12025550142'):
+            phone.fill(bad)
+            assert not browser._matches(answer)
+        phone.fill('2025550142')
+        for invalid in ('2025550142', '+442025550142', '12025550142', '+12025550142x1'):
+            unapproved = {**answer, 'value': invalid}
+            assert not browser._matches(unapproved)
+            with pytest.raises(Blocked, match='phone_country_review'):
+                browser._fill_ui(unapproved)
+        browser.job = workable_job(host='other.invalid')
+        assert not browser._matches(answer)
+        browser.job = workable_job()
+        dial = browser.page.locator('.iti__selected-dial-code')
+        dial.evaluate("e=>e.textContent='+44'")
+        assert not browser._matches(answer)
+        with pytest.raises(Blocked, match='phone_country_review'):
+            browser._fill_ui(answer)
+        assert phone.input_value() == '2025550142'
+        dial.evaluate("e=>{e.textContent='+1';e.hidden=true}")
+        assert not browser._matches(answer)
+        dial.evaluate("e=>{e.hidden=false;e.after(e.cloneNode(true))}")
+        assert not browser._matches(answer)
+        with pytest.raises(Blocked, match='phone_country_review'):
+            browser._fill_ui(answer)
+
+
+def test_ordinary_phone_needs_the_full_number_even_beside_another_dial_code(store):
+    from hireme.answers import resolve
+    from hireme.browser_agent import AdaptiveBrowser
+    from hireme.browser_observation import observe
+
+    store.put_facts({'phone': '+12025550142'})
+    with AdaptiveBrowser(store, test_url='http://127.0.0.1') as browser:
+        browser.job = workable_job()
+        browser.current_host = browser.job['host']
+        browser.page.set_content('''
+            <div class="iti"><span class="iti__selected-dial-code">+1</span></div>
+            <label for="tel">Phone</label><input id="tel" name="phone" type="tel" required>''')
+        field = observe(browser.page)['fields'][0]
+        answer = resolve(store, browser.job['host'], field, context=browser.job)
+        browser.page.locator('input').fill('2025550142')
+        assert not browser._matches(answer)
+        browser._fill_ui(answer)
+        assert browser._matches(answer)
+        assert browser.page.locator('input').input_value() == '+12025550142'
+
+
+@pytest.mark.parametrize('state', ['new', 'prepared', 'confirmed', 'unknown', 'not_submitted', 'awaiting_verification'])
+def test_workable_phone_recheck_only_for_unsent_fields(store, package, state, monkeypatch):
+    from hireme import job_holds
+    store.update_settings({'allowed_application_ats': ['ashby', 'greenhouse', 'lever', 'workable']})
+    job = workable_job(title='Software Engineer Intern Summer 2027', location='San Francisco, United States',
+                       description='Build Python and TypeScript software.')
+    store.upsert_job(job)
+    aid = None
+    if state != 'new':
+        aid = store.prepare(job, {**package, 'job_id': job['id'], 'url': job['url']})
+    reason = 'browser_no_progress'
+    detail = ('The browser action did not reach a verified result: Fill approved answer for Phone '
+              '(writes=0, acknowledgements=0, changed=True)')
+    with monkeypatch.context() as old:
+        old.setattr(job_holds, '_workable_phone_repair', lambda *args: False)
+        store.block(job['id'], reason, detail)
+        job_holds.hold(store, job, reason, detail)
+        assert not job_holds.ready(store, job)
+    if state not in ('new', 'prepared'):
+        store.begin_submit(aid)
+        store.finish(aid, state)
+    assert job_holds.ready(store, job) is (state in ('new', 'prepared'))
+    if state == 'new':
+        job_holds.hold(store, job, reason, detail)
+        assert not job_holds.ready(store, job)
+
+
+@pytest.mark.parametrize('label,writes', [('Phone', 1), ('Email', 0), ('Phone extension', 0)])
+def test_workable_recheck_does_not_change_unrelated_holds(store, label, writes):
+    from hireme import job_holds
+    job = workable_job()
+    store.upsert_job(job)
+    detail = (f'The browser action did not reach a verified result: Fill approved answer for {label} '
+              f'(writes={writes}, acknowledgements=0, changed=True)')
+    store.block(job['id'], 'browser_no_progress', detail)
+    assert not job_holds._workable_phone_repair(store, job, 'browser_no_progress')

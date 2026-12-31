@@ -1,6 +1,6 @@
 """One-page fitting, print-aware rewriting and reference formatting (diagnosis 2026-12-15).
 
-Live second-sv resumes cut about eight lines each to fit one page. Before this fix,
+Dense resumes had to lose about eight lines to fit a page. Before this fix,
 every role was trimmed to one bullet before any weak project was dropped, freed space
 was never refilled, and skill labels containing "&" lost their bold.
 """

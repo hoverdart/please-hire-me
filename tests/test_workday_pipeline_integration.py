@@ -64,9 +64,9 @@ class ClosedNvidiaEmployer:
         self.job={'id':digest(URL),'url':URL,'host':NVIDIA,'company':'Synthetic NVIDIA fixture',
                   'title':TITLE,'description':DESCRIPTION,'location':'San Francisco, United States','source':'closed-native-pipeline'}
         store.upsert_job(self.job)
-        store.put_facts({'country':'United States of America','school':'University of California, Berkeley',
+        store.put_facts({'country':'United States of America','school':'Fixture State University',
                          'degree':'B.S.','major':'Computer Science'})
-        store.put_history_entry('education',{'institution':'University of California, Berkeley','degree':'B.S.',
+        store.put_history_entry('education',{'institution':'Fixture State University','degree':'B.S.',
             'field_of_study':'Computer Science','start':'2024-08','expected_end':'2028-05','current':True},
             source='Explicit synthetic applicant confirmation for this disposable test',confirmed=True)
         store.put_history_entry('employment',{'organization':'Synthetic internship employer','title':'Engineering Intern',

@@ -367,7 +367,16 @@ class AdaptiveBrowser(Browser):
             raise Blocked('form_changed',field['label'])
         return self.page.locator(CONTROLS).nth(actual['indices'][option] if option is not None else actual['index'])
 
+    def _workable_phone(self,answer):
+        from . import workable
+        return (workable.is_workable(self.job) and answer['field']['type']=='tel'
+                and answer.get('provenance',{}).get('fact_key')=='phone')
+
     def _matches(self,answer):
+        if self._workable_phone(answer):
+            from .workable import phone_widget,phone_matches
+            widget=phone_widget(self._control_ui(answer['field']))
+            if widget is not None:return phone_matches(widget,answer['value'])
         actual=self._read_value(answer['field']);expected=answer['value']
         if answer['field'].get('history_date_part')=='month_number' and re.fullmatch(r'\d{1,2}',actual) and re.fullmatch(r'\d{1,2}',expected):
             return 1<=int(actual)<=12 and int(actual)==int(expected)
@@ -686,6 +695,12 @@ class AdaptiveBrowser(Browser):
 
     def _fill_ui(self,answer):
         field=answer['field'];value=answer['value'];control=self._control_ui(field)
+        if self._workable_phone(answer):
+            from .workable import phone_widget,national_phone
+            widget=phone_widget(control)
+            if widget is not None:
+                value=national_phone(widget,value)
+                if not value:raise Blocked('phone_country_review',field['label'])
         if field['type']=='checkbox':
             if self._read_value(field)!=value:control.click()
         elif field['type']=='checkbox-group':

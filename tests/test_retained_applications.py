@@ -19,7 +19,7 @@ def prior(job, state='unknown', *, identity='other-worker'):
 
 def retain(store, records):
     store.update_settings({'live_enabled':False})
-    return store.retain_applications(records,origin='sv-pi:sha256:'+digest('private snapshot'))
+    return store.retain_applications(records,origin='test-worker:sha256:'+digest('private snapshot'))
 
 
 def test_parallel_attempts_keep_original_rows_and_block_both_same_job_and_company(store, job, package):
@@ -97,7 +97,7 @@ def test_retained_history_survives_backup_and_export_without_leaking_packages(st
     try:
         assert restored.application_record(old['id'])==old
         assert not restored.settings()['live_enabled']
-        assert restored.db.execute('select origin from archived_applications').fetchone()[0].startswith('sv-pi:sha256:')
+        assert restored.db.execute('select origin from archived_applications').fetchone()[0].startswith('test-worker:sha256:')
     finally:restored.close()
 
 

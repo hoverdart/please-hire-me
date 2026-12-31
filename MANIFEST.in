@@ -1,9 +1,10 @@
-include README.md LICENSE CONTRIBUTING.md CLAUDE.md PRODUCT.md DESIGN.md SECURITY.md PRIVACY.md
+include README.md LICENSE CONTRIBUTING.md PRODUCT.md DESIGN.md SECURITY.md PRIVACY.md
 include config/README.md config/*.example.*
 include data/README.md data/boards.md data/slug-candidates.txt data/sources.md
 include scripts/README.md scripts/check_release_artifacts.py scripts/check_install_artifact.py
 include scripts/ashby_form_fields.sh scripts/fetch_hn_hiring.sh scripts/probe_boards.sh scripts/deploy_runtime.sh
 include scripts/render_boards.py scripts/tracker_companies.py
+include scripts/deploy_pi.sh scripts/audit_dependencies.py scripts/run_ci_tests.py
 recursive-include docs *.md *.png
 recursive-include hireme/resources *.md *.txt
 recursive-include hireme/resources/fonts *.ttf LICENSE_DEJAVU LICENSE_CARLITO
@@ -11,3 +12,4 @@ recursive-include hireme/static *.html *.css *.js
 recursive-include requirements *.lock *.md
 recursive-include tests *.py *.html *.graphql *.json
 include setup.sh run.sh
+exclude docs/baseline-*.md
