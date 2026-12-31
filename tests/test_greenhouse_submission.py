@@ -399,6 +399,44 @@ def test_explicit_demographic_opt_out_uses_the_exact_native_option_id(store):
     assert guard.grant(*request(data, url=endpoint))
 
 
+@pytest.mark.parametrize('state',['prepared','unknown','awaiting_verification','confirmed','not_submitted'])
+def test_recheck_of_survey_encoding_fallback_never_reopens_a_submit(store, monkeypatch, state):
+    from hireme import job_holds
+    (_, job, _, aid, _, _), _ = demographic_setup(store)
+    with monkeypatch.context() as old:
+        old.setattr(job_holds,'_greenhouse_choice_repair',lambda *args:False)
+        job_holds.hold(store,job,'browser_no_progress')
+        assert not job_holds.ready(store,job)
+    if state!='prepared':
+        store.begin_submit(aid)
+        store.finish(aid,state)
+    assert job_holds.ready(store,job) is (state=='prepared')
+    assert store.db.execute('SELECT state FROM applications WHERE id=?',(aid,)).fetchone()[0]==state
+
+
+def test_option_trimmed_by_renderer_keeps_the_exact_greenhouse_id(store):
+    (browser, job, package, aid, state, data), question = demographic_setup(store)
+    question['answer_options'][1]['name'] += ' '
+    guard = GreenhouseSubmission(browser, job, package, aid)
+    data['job_application']['demographic_answers'] = [{'question_id': 77, 'answer_options': [{'answer_option_id': '101'}]}]
+    store.begin_submit(aid)
+    endpoint = state['loaders']['routes/embed.job_app']['submitPath']
+    assert not guard.grant(*request(data, url=endpoint))
+    data['job_application']['demographic_answers'][0]['answer_options'][0]['answer_option_id'] = '102'
+    assert guard.grant(*request(data, url=endpoint))
+
+
+@pytest.mark.parametrize('choice', ["I don't wish to answer ", '    ', 'Different label'])
+def test_trimmed_selection_requires_a_unique_matching_rendered_list(store, choice):
+    (browser, job, package, aid, _, _), question = demographic_setup(store)
+    question['answer_options'][0]['name'] = choice
+    if choice == 'Different label':
+        question['answer_options'][1]['name'] += ' '
+    with pytest.raises(Blocked, match='unsupported_form'):
+        GreenhouseSubmission(browser, job, package, aid)
+    assert not store.db.execute("SELECT 1 FROM events WHERE kind='submit_intent'").fetchone()
+
+
 @pytest.mark.parametrize('change', ['question', 'label', 'choice', 'duplicate_choice', 'freeform', 'type'])
 def test_changed_demographic_wording_or_choices_stop_before_intent(store, change):
     (browser, job, package, aid, _, _), question = demographic_setup(store)
