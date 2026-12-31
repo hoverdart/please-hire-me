@@ -3,8 +3,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from .store import Store,worker_lock
@@ -32,6 +34,20 @@ def dashboard_port(value):
     except ValueError: raise argparse.ArgumentTypeError('Choose a port between 1 and 65535') from None
     if not 1<=port<=65535: raise argparse.ArgumentTypeError('Choose a port between 1 and 65535')
     return port
+
+
+def _open_store(root, command):
+    """A just-closed large WAL can still be checkpointing on slower disks."""
+    for attempt in range(3):
+        try:
+            return Store(root)
+        except sqlite3.OperationalError as error:
+            # Only reopen a busy ledger before the worker has started. Never
+            # repeat an operation after it could have contacted an employer.
+            code = getattr(error, 'sqlite_errorcode', 0) & 0xff
+            if command != 'run' or code != sqlite3.SQLITE_BUSY or attempt == 2:
+                raise
+            time.sleep(1 + attempt)
 
 
 def main(argv=None):
@@ -157,7 +173,6 @@ def main(argv=None):
     if args.command=='workday' and args.action=='status':
         from .release_check import ReadOnlyLedger
         from .workday import status as workday_status
-        import sqlite3
         view=None
         try:
             view=ReadOnlyLedger(args.data_dir)
@@ -182,7 +197,7 @@ def main(argv=None):
         from .backup import restore_backup
         try:print(json.dumps(restore_backup(args.path,args.data_dir.expanduser().absolute())));return 0
         except ValueError as e:print(str(e),file=sys.stderr);return 2
-    store=Store(args.data_dir.expanduser().absolute())
+    store=_open_store(args.data_dir.expanduser().absolute(), args.command)
     try:
         if args.command=='model-probe':
             from .provider import ManagedProvider

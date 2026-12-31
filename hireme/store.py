@@ -231,10 +231,10 @@ class Store:
         if self.path.is_symlink():
             raise ValueError("Ledger must not be a symlink")
         self.db = sqlite3.connect(self.path, timeout=15, isolation_level=None)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.execute("PRAGMA synchronous=FULL")
         try:
+            self.db.row_factory = sqlite3.Row
+            self.db.execute("PRAGMA journal_mode=WAL")
+            self.db.execute("PRAGMA synchronous=FULL")
             try:metadata=self.db.execute('SELECT fingerprint,schema_version FROM schema_metadata WHERE id=1').fetchone()
             except sqlite3.OperationalError as error:
                 if not any(message in str(error) for message in ('no such table: schema_metadata','no such column: schema_version')):raise
@@ -933,8 +933,11 @@ class Store:
                 raise Blocked("invalid_transition")
             self.db.execute("UPDATE applications SET state=?,updated=?,confirmation=?,screenshot=? WHERE id=?",
                             (state,now(),confirmation[-4000:],screenshot,aid))
+            reason = {'confirmed': '', 'not_submitted': 'Not submitted. Review the saved outcome.',
+                      'awaiting_verification': 'Email verification required before submission.',
+                      'unknown': 'Submission outcome needs reconciliation'}[state]
             self.db.execute("UPDATE jobs SET status=?,reason=?,updated=? WHERE id=?",
-                            (state,"" if state=="confirmed" else "Employer rejected submission; manual action required" if state=='not_submitted' else "Email verification required; application not yet submitted" if state=="awaiting_verification" else "Submission outcome needs reconciliation",now(),r[1]))
+                            (state,reason,now(),r[1]))
             self.db.execute("UPDATE verification_challenges SET state=? WHERE application_id=?",('complete' if state=='confirmed' else 'held' if state=='unknown' else 'pending',aid))
             self.event(state,aid,{"confirmation":confirmation[-4000:],"screenshot":screenshot})
             from .application_evidence import record
