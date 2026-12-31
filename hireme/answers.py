@@ -10,7 +10,7 @@ from .field_context import (APPLICANT_VIDEO_LINK, DESIRED_TOTAL_COMPENSATION, EM
 from .answer_context import GENERIC_WORK_COUNTRY, employment_country_question, work_country_location, us_city_location
 
 # Bump when deterministic resolution changes so unattempted holds can recheck.
-AUTOMATIC_ANSWER_VERSION=54
+AUTOMATIC_ANSWER_VERSION=55
 ROLE_START_QUESTION = re.compile(
     r'(?:(?:when can you start|when (?:are you|would you be) available to start)'
     r'(?: (?:the|this) (?:new )?(?:role|position|job))?'
@@ -1239,11 +1239,24 @@ def _role_start_key(context):
     return {'internship': 'internship_start', 'new-grad': 'fulltime_start'}.get(employment_kind(context))
 
 
+def _start_calendar(field):
+    return (field.get('date_format') in ('YYYY-MM-DD','MM/DD/YYYY')
+            and not field.get('options') and not field.get('help_text') and not field.get('help_links')
+            and field_key(field['label'])=='earliest_start')
+
+
 def _field_fact_key(store,field,context):
     label=field['label']
     if ROLE_START_QUESTION.fullmatch(' '.join(label.split())):
         return _role_start_key(context)
     key=widget_key(field)
+    if key=='earliest_start' and _start_calendar(field) and _role_start_key(context)=='internship_start':
+        # A month never implies its first day. Only use a confirmed calendar
+        # day for this kind of work and keep conflicting availability on hold.
+        facts=store.facts()
+        day=facts.get('internship_start',{}).get('value')
+        month=facts.get('earliest_start',{}).get('value')
+        if day and (not month or day[:7]==month):return 'internship_start'
     if key in {'internship_start','internship_end'}:
         from .policy import employment_kind
         if not context.get('title') or employment_kind(context)!='internship':return None
@@ -1258,6 +1271,8 @@ def _compatible_field(key, field, context=None):
     label=field['label']
     if ROLE_START_QUESTION.fullmatch(' '.join(label.split())):
         return key is not None and key == _role_start_key(context or {})
+    if key=='internship_start' and _start_calendar(field):
+        return _role_start_key(context or {})==key
     if key=='location' and PRIMARY_WORK_LOCATION.fullmatch(label.strip()):
         location=(context or {}).get('location','')
         return bool(re.fullmatch(r'remote\s*[,;·-]?\s*(?:united states|usa?)',location.strip(),re.I))
@@ -1807,7 +1822,8 @@ def resolve(store, host, field, provider=None, context=None):
     # This historical date cannot be inferred from a college start date. It
     # must use the explicit fact, including when older model writing is cached.
     explicit_year=field_key(label)=='high_school_graduation_year'
-    exact_date=field_key(label) in {'internship_start','internship_end','fulltime_start'} or ROLE_START_QUESTION.fullmatch(' '.join(label.split()))
+    exact_date=(field_key(label) in {'internship_start','internship_end','fulltime_start'}
+                or ROLE_START_QUESTION.fullmatch(' '.join(label.split())) or _start_calendar(field))
     exact_name=field.get('type')=='text' and field_key(label)=='full_name' and 'full_name' in store.facts()
     graduation_confirmation=_graduation_confirmation(store,field) or _closest_graduation_month(store,field)
     saved=None if graduation_confirmation or student_confirmation else store.saved_answer(host,label,options,field=field,context=context)

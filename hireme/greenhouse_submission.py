@@ -705,6 +705,17 @@ class GreenhouseSubmission:
             if (not all(isinstance(label, str) for label in labels) or len(set(labels)) != len(labels)
                     or len(set(ids)) != len(ids) or any(not re.fullmatch(r'[0-9]+', x) for x in ids)):
                 _unsupported()
+            # Greenhouse displays trimmed labels, but its option metadata can
+            # retain a trailing space. Only use that equivalence when the whole
+            # rendered list agrees. Preserve IDs and the approved answer.
+            visible = [label.strip(' \t\r\n\f') for label in labels]
+            if not all(visible) or len(set(visible)) != len(visible):
+                _unsupported()
+            if labels != visible:
+                fields = [item['field'] for item in answers if str(identifier) in _identity(item['field'])]
+                if len(fields) != 1 or fields[0].get('options') != visible:
+                    _unsupported()
+                labels = visible
             from .answers import selections
             selected = selections(value, labels)
             schema = question.get('answer_type')
@@ -713,8 +724,8 @@ class GreenhouseSubmission:
                     or answer_type == 'SINGLE_SELECT' and len(selected) != 1):
                 _unsupported()
             options = []
-            for choice in choices:
-                if choice['name'] in selected:
+            for choice, label in zip(choices, labels):
+                if label in selected:
                     if choice.get('free_form') is not False:
                         _unsupported()
                     options.append({'answer_option_id': str(choice['id'])})

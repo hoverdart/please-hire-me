@@ -9,7 +9,7 @@ from urllib.parse import urlsplit,parse_qsl
 from .util import ASHBY_TENANT, ASHBY_TENANT_NAME, Blocked, ashby_tenant_name, digest, textarea_value
 
 # Reevaluate only Ashby draft mapping holds when this reviewed protocol changes.
-VERSION = 8
+VERSION = 9
 
 # Reviewed public ApiSetFormValue operation, including its read-only fragments.
 # A vendor query change needs review instead of granting another mutation.
@@ -61,6 +61,11 @@ def date_wire(value, field):
 
 def official_choices(metadata, field, selected):
     """React choice controls save metadata values, not the inputs' default 'on'."""
+    def rendered(label):
+        # The snapshot uses innerText. Collapse only HTML spacing, never
+        # punctuation, case or the value saved by the employer's control.
+        return re.sub(r'[ \t\r\n\f]+', ' ', label.strip())
+
     rows=metadata.get('selectableValues');mapping={};values=set()
     if not isinstance(rows,list) or not 0<len(rows)<=500:
         raise Blocked('ashby_draft_unsupported',field['label']+' — Ashby choices are unverified')
@@ -72,17 +77,18 @@ def official_choices(metadata, field, selected):
         label=row.get('label');value=row.get('value')
         if not isinstance(label,str) or not 0<len(label)<=1000 or not isinstance(value,str) or not 0<len(value)<=1000:
             raise Blocked('ashby_draft_unsupported',field['label']+' — Ashby choices are ambiguous')
-        # Visible radio/checkbox labels are trimmed by the form snapshot.
-        # Preserve the original wire value, including its whitespace.
-        label=label.strip()
+        label=rendered(label)
         if not label or label in mapping or value in values:
             raise Blocked('ashby_draft_unsupported',field['label']+' — Ashby choices are ambiguous')
         mapping[label]=value;values.add(value)
     options=field.get('options',[])
-    if (not selected or len(set(options))!=len(options) or any(label not in mapping for label in options)
-            or any(label not in options for label in selected)):
+    if (not isinstance(options,list) or not all(isinstance(label,str) for label in options)
+            or not selected or any(label not in options for label in selected)):
         raise Blocked('ashby_draft_unsupported',field['label']+' — Ashby choice labels changed')
-    return [mapping[label] for label in options if label in selected]
+    visible=[rendered(label) for label in options]
+    if len(set(visible))!=len(visible) or any(label not in mapping for label in visible):
+        raise Blocked('ashby_draft_unsupported',field['label']+' — Ashby choice labels changed')
+    return [mapping[key] for label,key in zip(options,visible) if label in selected]
 
 
 def verified_definition_identifier(value, posting_id):

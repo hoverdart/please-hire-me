@@ -1063,6 +1063,23 @@ def test_trimmed_visible_choice_labels_retain_original_wire_values(store,job,pac
     assert not store.db.execute("SELECT 1 FROM events WHERE kind='submit_intent'").fetchone()
 
 
+def test_choices_with_browser_collapsed_spaces_preserve_official_values():
+    from hireme.ashby_drafts import official_choices
+    field = {'type':'checkbox-group','label':'Tools','options':['Tool A','Tool B','Other tools']}
+    rows = [{'label':'Tool  A','value':'wire  1 '},{'label':'Tool B','value':'second'},
+            {'label':'Other  tools ','value':'third'}]
+    assert official_choices({'selectableValues':rows},field,['Tool A','Tool B'])==['wire  1 ','second']
+
+
+@pytest.mark.parametrize('changed',['Tool  A','tool B','Tool-B','Tool\u00a0B','Tool\u200b B'])
+def test_spacing_cannot_authorize_a_changed_or_ambiguous_ashby_choice(changed):
+    from hireme.ashby_drafts import official_choices
+    field = {'type':'checkbox-group','label':'Tools','options':['Tool A','Tool B']}
+    rows = [{'label':'Tool A','value':'one'},{'label':changed,'value':'two'}]
+    with pytest.raises(Blocked,match='ashby_draft_unsupported'):
+        official_choices({'selectableValues':rows},field,['Tool A'])
+
+
 @pytest.mark.parametrize('kind',['radio','checkbox-group','combobox'])
 @pytest.mark.parametrize('change',['missing','malformed','label','duplicate_label','trimmed_duplicate_label','blank_label','duplicate_value','archived','archive_status','nonstring_value'])
 def test_unverified_official_choice_metadata_never_grants_a_write(store,job,package,kind,change):

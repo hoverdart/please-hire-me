@@ -103,6 +103,24 @@ def _lever_profile_repair(store,job,reason):
                for a in json.loads(row[0]).get('answers',[]))
 
 
+def _greenhouse_choice_repair(store, job, reason):
+    # The adaptive fallback can record browser_no_progress after a native
+    # encoding failure. Recheck only unsent packages carrying survey choices.
+    if (reason not in {'unsupported_form','browser_no_progress'}
+            or job.get('host') not in {'job-boards.greenhouse.io','boards.greenhouse.io',
+                                      'job-boards.eu.greenhouse.io','boards.eu.greenhouse.io'}):
+        return False
+    row=store.db.execute("SELECT package FROM applications WHERE job_id=? AND state='prepared' AND attempted IS NULL",
+                         (job['id'],)).fetchone()
+    if not row:return False
+    for item in json.loads(row[0]).get('answers',[]):
+        field=item.get('field',{})
+        identifier=(field.get('ref') or {}).get('id')
+        if isinstance(identifier,str) and identifier.isascii() and identifier.isdigit() and field.get('options'):
+            return True
+    return False
+
+
 def information_dependency(store,job,reason,fields=None):
     """Only a source that can address these questions releases their hold."""
     from .answers import _compatible_field, AUTOMATIC_ANSWER_VERSION, WRITING_SOURCE_VERSION, STUDENT_QUESTION
@@ -291,6 +309,8 @@ def dependency(store, job, kind, reason=None, *, legacy_information=False, infor
     if reason=='ashby_draft_unsupported':
         from .ashby_drafts import VERSION
         data['ashby_draft']=VERSION
+    if _greenhouse_choice_repair(store,job,reason):
+        data['greenhouse_choice_labels']=1
     if reason=='form_changed' and job.get('host')=='jobs.ashbyhq.com':
         data['education_heading']=1
     if reason=='upload_verification_failed' and job['host']=='jobs.ashbyhq.com':
