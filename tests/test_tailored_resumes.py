@@ -145,12 +145,12 @@ def test_resume_compacts_contacts_without_losing_verified_content():
 
 
 def test_resume_generation_rechecks_pause_and_sources_after_rendering(store,job,experience,monkeypatch):
-    original=tailored_resumes.render
+    original=tailored_resumes.render_resume
     def change(content,style=None):
         result=original(content,style)
         store.withdraw_history_entry(experience['id'])
         return result
-    monkeypatch.setattr(tailored_resumes,'render',change)
+    monkeypatch.setattr(tailored_resumes,'render_resume',change)
     with pytest.raises(Blocked):tailored_resumes.generate(store,job)
     assert not store.db.execute('SELECT 1 FROM application_artifacts').fetchone()
 

@@ -181,6 +181,37 @@ def weekly_hours(store, field):
     return _answer(value, facts) if value else None
 
 
+def part_time_hours(store, field, job):
+    from .policy import employment_kind
+    if (field.get('help_text') or field.get('type') in ('checkbox-group', 'checkbox') or field.get('multiple')
+            or not re.fullmatch(r'Are you able to work part-time \(up to 20 hours per week\) or full-time '
+                                r'\(up to 40 hours per week\)\?', _label(field), re.I)
+            or 'part-time' not in store.settings()['seniority'] or employment_kind(job)!='part-time'):
+        return None
+    facts = _facts(store, 'max_weekly_hours')
+    options = field.get('options', [])
+    part = _one(options, r'part-time \(up to 20 hours per week\)')
+    if (not facts or not part or len(options)!=2 or not _one(options, r'full-time \(up to 40 hours per week\)')
+            or not re.fullmatch(r'\d\d',facts['max_weekly_hours']['value'])
+            or int(facts['max_weekly_hours']['value']) < 20):
+        return None
+    return _answer(part, facts, posting=digest([job.get('url'), job.get('title')]))
+
+
+def application_text_updates(store, field, job):
+    """Only the named employer's status and scheduling updates for this role."""
+    match = re.fullmatch(r'Select YES to receive quick text messages from ([\w& .-]{2,64}) regarding interview scheduling, '
+                         r'status updates, and logistics for this role\. \(Message frequency varies\. Standard text rates apply\. '
+                         r'Opt out anytime by replying STOP\.\)', _label(field), re.I)
+    if (not match or field.get('help_text') or not job.get('company')
+            or store.company(job['company']) != store.company(match[1])
+            or sorted(field.get('options', []))!=['No','Yes']):
+        return None
+    facts = _facts(store, 'sms')
+    if facts and facts['sms']['value'] in ('Yes','No'):
+        return _answer(facts['sms']['value'], facts)
+
+
 def self_relocation(store, field, job):
     """Relocating without assistance when the posting is elsewhere."""
     options = field.get('options', [])
@@ -359,7 +390,7 @@ def stay_connected(store, field):
 SOURCES = {
     'handshake': r'[^;]{0,60}\bhandshake\b[^;]{0,40}',
     'word of mouth': r'word[- ]of[- ]mouth\b[^;]{0,40}',
-    'linkedin': r'linked ?in\b[^,;]{0,40}',
+    'linkedin': r'linked ?in(?:\.com| jobs?| job post(?:ing)?| job (?:board|search|listing))?',
     'indeed': r'indeed(?:\.com)?\b[^,;]{0,40}',
     'company website': r'(?:(?:the )?(?:company|corporate|employer|our|(?!glassdoor|handshake|built ?in|wellfound|angel|simplify|ziprecruiter|monster|dice|google|github|levels|university|school|college)[A-Z][\w&.-]{0,30})(?:\'s)? )?(?:web ?site|careers? (?:page|site|website|portal))(?:\s*/\s*careers? (?:page|site))?(?: \([^)]{0,40}\))?',
 }
@@ -383,8 +414,10 @@ def _source_key(text):
 def referral_source(store, field):
     """Answer "how did you hear" with the applicant's listed sources, most common first."""
     label = _label(field)
-    if not re.fullmatch(r'(?:Please (?:tell us|share|indicate|let us know) )?how (?:did )?you (?:first )?(?:hear|heard|learn|learned|find out|found out) (?:about|of) '
-                        r'(?:us|this|the|our|[A-Z])[^?]{0,80}\??(?:\s*\(?(?:If (?:Other|other)|Please specify)[^)]{0,60}\)?\.?)?\.?', label, re.I):
+    if not re.fullmatch(r'(?:Please (?:tell us|share|indicate|let us know) )?how (?:did )?you (?:(?:first|initially) )?'
+                        r'(?:(?:hear|heard|learn|learned|find out|found out) (?:about|of) (?:us|this|the|our|[A-Z])[^?]{0,80}'
+                        r'|find (?:this|the|our) (?:position|job|opportunity|role|opening|internship))'
+                        r'\??(?:\s*\(?(?:If (?:Other|other)|Please specify)[^)]{0,60}\)?\.?)?\.?', label, re.I):
         return None
     if re.search(r'referr|who referred|employee name|recruiter name', label, re.I):
         return None
@@ -412,6 +445,17 @@ def referral_source(store, field):
         if value:
             return _answer(value, facts)
     return None
+
+
+def robotics_experience(store, field):
+    # Working with robots supports a positive general answer. The converse
+    # need not hold for coursework, research or club experience.
+    if (field.get('help_text') or sorted(field.get('options', [])) != ['No','Yes']
+            or not re.fullmatch(r'Do you have prior robotics experience through coursework, personal projects, '
+                                r'research, student organizations, or internships\??', _label(field), re.I)):
+        return None
+    facts = _facts(store, 'robots_experience', value='Yes')
+    return _answer('Yes', facts) if facts else None
 
 
 PLACES = {
@@ -502,9 +546,10 @@ def derived_answer(store, field, job):
     for rule in (debarment, family_health_care, referral, conflict_of_interest, government_relative, visa_holder,
                  math_competitions, act_score, standardized_test_type, strongest_language, weekly_hours, county,
                  embargoed_country, military_service, military_contacts, current_clearance, stay_connected,
-                 referral_source, office_preference, physical_requirements, non_compete):
+                 referral_source, robotics_experience, office_preference, physical_requirements, non_compete):
         answer = rule(store, field)
         if answer:
             return answer
-    return (self_relocation(store, field, job) or relocate_to_posting(store, field, job)
+    return (application_text_updates(store, field, job) or part_time_hours(store, field, job)
+            or self_relocation(store, field, job) or relocate_to_posting(store, field, job)
             or annual_compensation(store, field, job))

@@ -99,7 +99,7 @@ def select_combobox_exact(browser,control,field,label):
     if field.get('lever_location'):return select_lever_location(browser,control,field,label)
     if committed_chips(control)==[label]:return
     from patchright.sync_api import TimeoutError
-    from .answers import field_key
+    from .answers import field_key,widget_key
     import re
     def exact_target():
         menu=browser._menu(control)
@@ -115,7 +115,7 @@ def select_combobox_exact(browser,control,field,label):
     # Existing visible choices are authoritative. Typing an abbreviation can
     # erase a static menu even when its meaning was mapped correctly.
     if target.count()!=1 and control.evaluate('(e)=>e.tagName==="INPUT"'):
-        if field_key(field['label'])=='location':
+        if widget_key(field)=='location':
             form_interaction.enter_text(browser,control,label.split(',')[0])
         else:
             # Ashby's canonical school lookup sends one request per input event.

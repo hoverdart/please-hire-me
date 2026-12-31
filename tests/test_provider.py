@@ -287,3 +287,22 @@ def test_codex_incompatible_configuration_is_not_retried_per_field(store,monkeyp
         with pytest.raises(Blocked,match='provider_cli_incompatible'):manager.request('Synthetic',{}, {})
     assert len(calls)==2  # one login check, one inference; no weaker retry
     assert store.db.execute('SELECT count(*) FROM model_requests').fetchone()[0]==1
+
+
+def test_quota_shared_by_all_providers_until_next_run(store,monkeypatch):
+    from hireme.util import Blocked
+    monkeypatch.setattr('hireme.provider.shutil.which',lambda _: '/fixture/claude')
+    calls=[]
+    def request(*args):
+        calls.append(store.active_run_id)
+        if len(calls)==1:raise Blocked('provider_rate_limited')
+        return {}
+    monkeypatch.setattr(ClaudeProvider,'request',request)
+    store.active_run_id='first'
+    for _ in range(3):
+        with pytest.raises(Blocked,match='provider_rate_limited'):
+            ManagedProvider(store,30).request('test',{},{})
+    store.active_run_id='second'
+    assert ManagedProvider(store,30).request('test',{},{})=={}
+    assert calls==['first','second']
+    assert [row[0] for row in store.db.execute('SELECT success FROM model_request_metadata ORDER BY request_id')]==[0,1]

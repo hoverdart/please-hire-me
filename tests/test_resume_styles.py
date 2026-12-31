@@ -178,6 +178,8 @@ def test_research_reference_updates_only_research_packages(store,job,package,exp
 def test_research_reference_uses_the_role_title():
     choose=tailored_resumes.uses_research_reference
     assert choose('Machine Learning Research Intern')
+    assert choose('Security Research, Intern')
+    assert choose('ML Research – Intern')
     assert choose('Research and Engineering Intern, Agentic Systems')
     assert choose('Software Engineering Intern (Research)')
     assert choose('Summer Research Program Intern 2027, AI & Machine Learning Researcher (Group 05-52)')
@@ -443,3 +445,32 @@ def test_style_controls_preview_save_and_survive_refresh(store, history_server, 
         expect(page.locator('#resume-section-order li').first).to_contain_text('Projects')
         assert not errors
         browser.close()
+
+
+@pytest.mark.parametrize('prepared',[False,True])
+def test_quota_fallback_can_upgrade_only_on_a_new_unbound_run(store,job,experience,package,prepared):
+    store.update_settings({'tailored_writing':True,'resume_style':{'template':'ats','mode':'rewrite'}})
+    class Limited:
+        def request(self,*args):raise Blocked('provider_rate_limited')
+    store.active_run_id='limited'
+    original=tailored_resumes.generate(store,job,provider=Limited())
+    model=Rewriter()
+    assert tailored_resumes.generate(store,job,provider=model)==original and not model.calls
+    if prepared:
+        package['documents']=[{**original,'field':package['documents'][0]['field']}]
+        store.prepare(job,package)
+    store.active_run_id='later'
+    current=tailored_resumes.generate(store,job,provider=model)
+    assert (current==original)==prepared
+    assert len(model.calls)==(0 if prepared else 2)
+    assert tailored_resumes.validate(store,job,original).startswith(b'%PDF-')
+
+
+def test_long_reference_subtitle_keeps_last_words_together_and_selectable():
+    entry={'heading':'Example Industries','subtitle':'Software Engineer, Full Stack & Manufacturing Systems',
+           'meta':'Redwood City, CA','dates':'Apr 2026 – Nov 2026','lines':['Built scheduling software.']}
+    style={'template':'reference','reference_hash':'a'*64,'date_layout':'right','margin':36,'body_size':10}
+    data,_,_=render_resume({'name':'Fixture','sections':[('experience',[entry])]},style)
+    lines=PdfReader(io.BytesIO(data)).pages[0].extract_text().splitlines()
+    assert any('Manufacturing Systems' in line.replace('\xa0',' ') for line in lines)
+    assert any('Apr 2026 – Nov 2026' in line for line in lines)

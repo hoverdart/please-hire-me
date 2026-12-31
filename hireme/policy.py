@@ -3,12 +3,13 @@ from __future__ import annotations
 import re
 from datetime import date
 
-from .util import Blocked, company_normalizer
+from .util import Blocked
+from .company_exclusions import excluded
 
 # Bump when eligibility semantics change, independently of form/answer mapping.
 ELIGIBILITY_VERSION = 27
 CITIZENSHIP_VERSION = 3
-SUMMER_SCOPE_VERSION = 15
+SUMMER_SCOPE_VERSION = 16
 LOCATION_POLICY_VERSION = 6
 ROLE_SCOPE_VERSION = 15
 EMPLOYMENT_KIND_VERSION = 1
@@ -543,7 +544,7 @@ def _summer_2027(job):
             (_summer_cohort_years(description)=={'2027'} or _published_summer_timetable(title,description))
         )
     if title_years-{'2027'}:return False
-    if re.search(r'\bsummer\s*2027\b|\b2027\s*summer\b',description,re.I):return True
+    if re.search(r'\bsummer\s*(?:of\s+)?2027\b|\b2027\s*summer\b',description,re.I):return True
     if (title_years=={'2027'} and re.search(r'\bintern(?:ship)?\b',title,re.I)
             and re.search(r'(?im)^[^\S\r\n]*our internship[^\S\r\n]*\r?\n\s*'
                           r'(?:kick[- ]start your career[^.!?\n]{0,100}?\bwith|join us for) '
@@ -647,19 +648,29 @@ _OTHER_TERM=re.compile(
     r"|\b(?:year[- ]round|academic[- ]year|school[- ]year)\s+(?:internship|intern|program|position|role)\b",re.I)
 
 
+# Graduation timing describes the applicant, never the internship term:
+# "Graduating in Spring 2027", "Graduation date in Fall 2027 or Spring 2028".
+_GRADUATION_CLAUSE=re.compile(r"\bgraduat\w*\b[^.!?;\n]{0,160}",re.I)
+# "Summer Intern" with no year names the season the applicant accepts.
+_YEARLESS_SUMMER=re.compile(r"\bsummer\b(?!\s*(?:of\s+)?(?:20\d{2}|['’]\d{2}))",re.I)
+
+
 def season_unspecified(job):
-    """An internship whose title and posting name no term at all.
+    """An internship whose title and posting name no term but summer.
 
     The applicant accepts these as summer placements. Any other named term,
     another year, a co-op or a school-year program keeps it out of scope.
     """
-    return not _TITLE_TERM.search(job.get('title','')) and not _OTHER_TERM.search(job.get('description',''))
+    title=_YEARLESS_SUMMER.sub('',job.get('title',''))
+    description=_GRADUATION_CLAUSE.sub(' ',job.get('description',''))
+    return not _TITLE_TERM.search(title) and not _OTHER_TERM.search(description)
 
 
 SEASONLESS_IDENTITIES={'job-boards.greenhouse.io','jobs.lever.co'}
 
 
 def listing_scope(job,s,*,metadata=False):
+    if excluded(job,s):raise Blocked('company_blocked')
     title=job.get('title','')
     clean=re.sub(r"member of technical staff|technical staff", "",title,flags=re.I)
     if SENIOR.search(clean): raise Blocked("seniority_mismatch")
@@ -774,10 +785,6 @@ def eligible(job,s,facts):
         minimum=verified_pay_minimum(job,"hour" if hourly else "year")
         if minimum is None: raise Blocked("compensation_unknown")
         if minimum<floor: raise Blocked("compensation_mismatch")
-    # Every pipeline uses the same exact/alias company policy.
-    norm=company_normalizer(s['company_aliases'])
-    if norm(job["company"]) in {norm(x) for x in s["skip_companies"]+s["interview_companies"]}:
-        raise Blocked("company_blocked")
     _check_required_technologies(desc,facts)
     score,evidence=fit_score(job,facts)
     if score<s["min_fit_score"]: raise Blocked("low_fit")

@@ -68,6 +68,7 @@ ELIGIBILITY_INPUTS = {
 }
 
 def category(reason):
+    if reason=='provider_rate_limited':return 'limits'
     if reason=='account_verification_pending':return 'transient'
     if reason in {'workday_registration_not_configured','unsupported_account_form','account_registration_rejected',
                   'account_signin_rejected','workday_account_request_not_sent','workday_account_rejected_review'}:return 'account'
@@ -88,6 +89,18 @@ def category(reason):
     if reason in TRANSIENT:return 'transient'
     if reason in WAIT_REASONS|{'company_uncertain','company_verification_pending','company_submission_rejected','duplicate_role'}:return 'limits'
     return 'review'
+
+
+def _lever_profile_repair(store,job,reason):
+    # The adaptive fallback may report a missing answer after native preflight
+    # rejects a spaced URL name. Reassess only the affected prepared forms.
+    if reason not in {'missing_answers','unsupported_form'} or job.get('host') not in {'jobs.lever.co','jobs.eu.lever.co'}:
+        return False
+    row=store.db.execute("SELECT package FROM applications WHERE job_id=? AND state='prepared'",(job['id'],)).fetchone()
+    if not row:return False
+    from .lever_submission import PROFILE_LINKS
+    return any(a.get('field',{}).get('ref',{}).get('name') in PROFILE_LINKS
+               for a in json.loads(row[0]).get('answers',[]))
 
 
 def information_dependency(store,job,reason,fields=None):
@@ -131,6 +144,11 @@ def information_dependency(store,job,reason,fields=None):
     if uses_history or uses_context or reason in {'history_confirmation_required','history_changed'}:
         data['history']=[tuple(row) for row in store.db.execute('SELECT id,revision,confirmed FROM confirmed_history ORDER BY id')]
     if uses_writing:data['writing_sources']=WRITING_SOURCE_VERSION
+    if _lever_profile_repair(store,job,reason):data['lever_profile_links']=1
+    from .application_preferences import OFFICE_RELOCATION
+    if any(' '.join(label.split()).rstrip(' *✱')==OFFICE_RELOCATION for label in labels):
+        data['office_relocation']={key:facts.get(key,{}).get('value') for key in
+                                   ('onsite','advertised_work_schedule','relocate')}
     return digest(data)
 
 def dependency(store, job, kind, reason=None, *, legacy_information=False, information_fields=None):
@@ -273,6 +291,8 @@ def dependency(store, job, kind, reason=None, *, legacy_information=False, infor
     if reason=='ashby_draft_unsupported':
         from .ashby_drafts import VERSION
         data['ashby_draft']=VERSION
+    if reason=='form_changed' and job.get('host')=='jobs.ashbyhq.com':
+        data['education_heading']=1
     if reason=='upload_verification_failed' and job['host']=='jobs.ashbyhq.com':
         from .ashby_attachments import VERSION
         data['ashby_attachments']=VERSION
@@ -280,6 +300,7 @@ def dependency(store, job, kind, reason=None, *, legacy_information=False, infor
         if reason=='upload_verification_failed':data['lever_resume_replan']=1
         if reason=='field_verification_failed':data['lever_standard_pronouns']=1
         if reason in {'unsupported_form','unsupported_widget'}:data['lever_empty_survey_option_id']=2
+        if _lever_profile_repair(store,job,reason):data['lever_profile_links']=1
     if workday is not None:data['workday']=workday
     if reason in {'captcha','captcha_blocked'}:data['captcha_detection']=CAPTCHA_DETECTION_VERSION
     if kind=='unsupported':return digest({'host':job['host'],'adapter':ADAPTER_VERSION})
@@ -520,6 +541,7 @@ def hold(store, job, reason, detail='', stage='application', at=None):
         'limits':'Wait for existing company or daily limits to clear.',
         'review':'Review this failure before allowing another attempt.'}
     if reason=='model_budget_exhausted':guidance[kind]='Approve the unanswered fields, or wait for the next model allowance. Request limits remain unchanged.'
+    if reason=='provider_rate_limited':guidance[kind]='The worker will check model availability again in a later batch.'
     if reason in REASON_GUIDANCE and (reason.startswith(('workday_','prior_application_','browser_')) or reason in {'ashby_draft_save_failed','ashby_draft_uncertain','remote_draft_uncertain','remote_draft_permission_required','history_confirmation_required','history_changed'}):
         guidance[kind]=REASON_GUIDANCE[reason][1]
     # References and field labels only: no answer values, passwords, or OTPs.

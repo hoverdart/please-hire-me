@@ -28,7 +28,7 @@ def _answer(field, value, revisions, job):
 def employer_application_terms(field, job, facts):
     """Use the applicant's standing approval on the current acceptance control."""
     from .answers import REFUSE, page_requires_manual_work
-    from .field_context import requires_application_approval
+    from .field_context import communication_preference, requires_application_approval
     revisions = _revisions(facts, 'accept_employer_application_terms')
     options = field.get('options', [])
     control = field.get('type')
@@ -50,7 +50,7 @@ def employer_application_terms(field, job, facts):
     # Optional marketing preferences are separate controls even on a page
     # that links the employer's terms. The main application agreement can
     # itself include disclosures such as a background check or arbitration.
-    if re.search(r'\b(?:marketing|promotional|newsletter|job alerts?|SMS|text messages?)\b',label,re.I):
+    if communication_preference(field):
         return None
     affirmative = (
         r'(?:yes|accept(?:ed)?|agree[d]?|acknowledged?|consent|confirm(?:ed)?|i do)(?:[.!])?|'
@@ -159,6 +159,41 @@ def stale_internship_cohort(field, job, facts, settings):
 _BAY_AREA = (r'bay area|san francisco|\bsf\b|palo alto|mountain view|menlo park|sunnyvale|san jose|santa clara|'
              r'redwood city|san mateo|cupertino|berkeley|oakland|foster city|south san francisco|silicon valley')
 
+OFFICE_RELOCATION = ('This role is fully in-office, five days a week. Are you able to meet this requirement, '
+                     'and/or are you open to relocating to meet this requirement?')
+
+_NAMED_OFFICE = re.compile(
+    r'(?:Are you able to work out of our San Francisco or New York office (?:4|four) days per week(?: \(Wednesdays WFH\))?\?'
+    r'|We follow a flexible hybrid model that requires you in our (?:SF|San Francisco) office (?:4|four) days per week\. '
+    r'Are you (?:ok|okay) with this requirement\?["”]?'
+    r'|Are you currently located in,? or willing to relocate to,? the Greater New York City area and work from our NYC office '
+    r'for the duration of the internship\?)', re.I)
+
+
+def _named_office_answer(field, label, job, facts):
+    if field.get('help_text'):
+        return None
+    from .policy import employment_kind, _summer_2027
+    if 'duration of the internship' in label.casefold() and employment_kind(job) != 'internship':
+        return None
+    offices = []
+    if re.search(r'\b(?:SF|San Francisco)\b', label, re.I):
+        offices.append(r'\b(?:SF|San Francisco)\b')
+    if re.search(r'\b(?:NYC|New York)\b', label, re.I):
+        offices.append(r'\b(?:NYC|New York)\b')
+    if not any(re.search(city, job.get('location', ''), re.I) for city in offices):
+        return None
+    keys = ['onsite', 'advertised_work_schedule', 'relocate']
+    if _summer_2027(job):
+        keys.append('summer_2027_relocate')
+    revisions = _revisions(facts, *keys)
+    if not revisions:
+        return None
+    if sorted(field.get('options', [])) == ['No', 'Yes'] or (
+            not field.get('options') and field.get('type') in {'text','textarea'}):
+        return _answer(field, 'Yes', revisions, job)
+    return None
+
 
 def office_attendance(field, job, facts, settings):
     """In-office or hybrid attendance questions, from confirmed onsite and advertised-schedule facts.
@@ -167,6 +202,14 @@ def office_attendance(field, job, facts, settings):
     confirmed relocation. Relocation assistance, visas and commute stipends stay held.
     """
     label = ' '.join(field['label'].split()).rstrip(' *✱')
+    if _NAMED_OFFICE.fullmatch(label):
+        return _named_office_answer(field, label, job, facts)
+    if label==OFFICE_RELOCATION:
+        revisions=_revisions(facts,'onsite','advertised_work_schedule','relocate')
+        if (revisions and job.get('location') and not field.get('help_text')
+                and sorted(field.get('options',[]))==['No','Yes']):
+            return _answer(field,'Yes',revisions,job)
+        return None
     if not re.search(r'\b(?:hybrid|in[- ]office|in[- ]person|on[- ]?site|(?:in|from|out of) (?:our|the) (?:\w+ )?office)\b', label, re.I):
         return None
     if not re.search(r'\b(?:\d|one|two|three|four|five)\b(?:\s*(?:-|–|to|x)\s*\d)?\s*(?:x\s*)?(?:days?|times?)?\s*(?:a|per|each)\s*week'
@@ -174,7 +217,8 @@ def office_attendance(field, job, facts, settings):
         return None
     if not re.match(r'(?:are|would|can|could|will|do) you\b', label, re.I):
         return None
-    if re.search(r'relocation (?:assistance|package|support)|visa|sponsor|stipend|reimburse|currently employed', label, re.I):
+    if re.search(r'relocation (?:assistance|package|support)|visa|sponsor|stipend|reimburse|currently employed'
+                 r'|\b(?:unable|unwilling|not|without|never|cannot|can.t|don.t)\b', label+' '+(field.get('help_text') or ''), re.I):
         return None
     revisions = _revisions(facts, 'onsite', 'advertised_work_schedule')
     if not revisions:
@@ -200,7 +244,7 @@ def office_attendance(field, job, facts, settings):
                 return None
             revisions.update(moving)
     options = field.get('options', [])
-    value = _affirmative(field, r"yes(?:[,!.]?\s*(?:i am|i'm|i can|i would|absolutely|definitely)[^.]{0,80})?") if options else (
+    value = _affirmative(field, r"yes(?:[,!.]?\s*(?:i am|i'm|i can|i would|absolutely|definitely))?") if options else (
         'Yes' if field.get('type') in {'text', 'textarea'} else None)
     return _answer(field, value, revisions, job) if value else None
 
@@ -263,14 +307,23 @@ def fixed_summer_program_dates(field,job,facts):
     """Answer explicit availability and date controls from one verified program."""
     label=' '.join(field['label'].split()).rstrip(' *✱')
     dates=re.fullmatch(r'Are you available to work full-time \(40 hours per week\) between '+_SUMMER_RANGE+r'\?',label,re.I)
+    duration=re.fullmatch(r'Will you be available full-time \(40 hours per week\) for the entire duration of the internship \('
+                          +_SUMMER_RANGE+r'\)\?',label,re.I)
     start=(field.get('type')=='date' and not field.get('options') and
            re.fullmatch(r'What is your earliest preferred start date if hired\?',label,re.I))
-    if not (dates or start) or not job.get('_employer_posting_read'):
+    if not (dates or duration or start) or not job.get('_employer_posting_read'):
         return None
     revisions=_revisions(facts,'advertised_internship_dates','advertised_work_schedule','summer_2027_available')
     from .policy import _summer_2027,employment_kind
     if not revisions or employment_kind(job)!='internship' or not _summer_2027(job):return None
     description=' '.join(job.get('description','').split())
+    hours=facts.get('max_weekly_hours')
+    if hours:
+        if not re.fullmatch(r'\d{1,2}',hours['value']) or int(hours['value'])<40:return None
+        revisions['max_weekly_hours']=hours['revision']
+    if duration and (not hours or field.get('help_text') or field.get('type') not in {'radio','select','yesno','combobox'}
+                     or len(field.get('options',[]))!=2 or not _affirmative(field,r'no')):
+        return None
     posting=re.finditer(r'\b(?:full[ -]time for the entire program,?|full[ -]time availability to participate from)\s+'
                         +_SUMMER_RANGE+r'\b',description,re.I)
     def bounds(match):
@@ -278,6 +331,11 @@ def fixed_summer_program_dates(field,job,facts):
         return date(2027,_SUMMER_MONTHS[first.casefold()],int(day)),date(2027,_SUMMER_MONTHS[last.casefold()],int(final))
     try:
         periods={bounds(match) for match in posting}
+        if duration:
+            # This control specifies the entire placement. Reject other
+            # advertised windows, even if both fit the applicant's summer.
+            periods.add(bounds(duration))
+            periods.update(bounds(m) for m in re.finditer(_SUMMER_RANGE,description,re.I))
         if len(periods)!=1:return None
         first,last=periods.pop()
         available_from=date.fromisoformat(facts['internship_start']['value'])

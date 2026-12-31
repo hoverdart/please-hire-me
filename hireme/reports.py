@@ -199,7 +199,8 @@ def queue_report(store, run_id):
                      'Not submitted — review the saved result' if detail['outcome']=='not_submitted' else
                      closed if expired else
                      waiting if detail.get('reason') in WAIT_REASONS else
-                     'Waiting for the model allowance — retried automatically' if detail.get('reason') == 'model_budget_exhausted' and not manual_questions else
+                     'Waiting for the model allowance — retried automatically' if detail['outcome']=='blocked'
+                     and detail.get('reason') in {'model_budget_exhausted','provider_rate_limited'} and not manual_questions else
                      'Blocked — review or apply manually' if detail['outcome'] == 'blocked' else
                      'Other outcomes — review before retrying')
             questions = [] if expired else _questions(store, job_id)
@@ -261,6 +262,10 @@ def queue_report(store, run_id):
                       if uncertainty_pause else
                       'Preparation mode: this batch could only prepare drafts; no applications were submitted.'
                       if detail.get('mode') == 'prepare' else '')
+    login_needed=(run['status']=='blocked' and detail.get('phase')=='preflight'
+                  and detail.get('reason')=='provider_unavailable')
+    if login_needed:
+        control_notice='The worker stopped before screening. '+REASON_GUIDANCE['provider_unavailable'][1]
     if control_notice:notices = [control_notice, *notices]
     def recorded_count(key):
         value=detail.get(key)
@@ -319,9 +324,16 @@ def queue_report(store, run_id):
         WHERE e.kind='batch_attention_report' AND e.timestamp>=? AND o.recipient=?
         AND o.state IN ('pending','sending','sent','uncertain')''',(start,email)))
     if idle and attention and not already_reported:idle=False
+    if login_needed:
+        # A persistent login outage needs at most one alert per owner and
+        # local day. Keep every failed schedule visible in local history.
+        idle=bool(store.db.execute("""SELECT 1 FROM report_outbox
+            WHERE recipient=? AND created>=? AND subject=? AND state IN ('pending','sending','sent','uncertain')
+            AND id!=? LIMIT 1""",(email,start,'Applications stopped — check the model connection',run_id)).fetchone())
     state='suppressed' if idle else 'pending' if enabled else 'disabled'
     with store.transaction():
-        subject = ("Applications paused — verify the latest submission" if uncertainty_pause else
+        subject = ("Applications stopped — check the model connection" if login_needed else
+                   "Applications paused — verify the latest submission" if uncertainty_pause else
                    "Applications paused — earlier items need review" if paused else
                    "Draft preparation update" if detail.get('mode') == 'prepare' else
                    f"Application update: {run['submitted']} confirmed"
@@ -395,6 +407,19 @@ def recover_reports(store):
                 for result in terminal.values():
                     outcome=result['outcome'];outcomes[outcome]=outcomes.get(outcome,0)+1
                 confirmed=outcomes.get('confirmed',0) if mode=='live' else 0
+                # An interrupted phase snapshot predates some or all browser
+                # events. Rebuild these stages from this run's durable evidence.
+                from collections import Counter
+                from .application_evidence import ats_for
+                by_ats=detail.setdefault('by_ats',{'discovered':None,'eligible':None})
+                by_ats['attempted']=Counter()
+                by_ats['confirmed']=Counter()
+                for job_id in started.keys() | terminal.keys():
+                    job=store.db.execute('SELECT url FROM jobs WHERE id=?',(job_id,)).fetchone()
+                    platform=ats_for(job[0]) if job else 'other'
+                    if job_id in started:by_ats['attempted'][platform]+=1
+                    if mode=='live' and terminal.get(job_id,{}).get('outcome')=='confirmed':
+                        by_ats['confirmed'][platform]+=1
                 detail.update(attempts=len(started),outcomes=outcomes,confirmed=confirmed,
                               prepared=outcomes.get('prepared',0) if mode=='prepare' else 0,
                               reason='Worker stopped before completing this batch; outcomes were recovered from saved application records.')

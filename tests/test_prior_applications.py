@@ -45,6 +45,24 @@ def test_old_external_application_is_held_without_inventing_a_local_submission(s
     assert not store.db.execute('SELECT 1 FROM model_requests').fetchone()
 
 
+@pytest.mark.parametrize('article,title',[
+    ('a','Software Engineer, Internship - Data Connectors'),
+    ('an','Engineering Intern - Data Platform'),
+])
+def test_lever_receipt_to_be_an_exact_role_holds_only_that_role(store,optiver,article,title):
+    job={**optiver,'title':title}
+    store.upsert_job(job)
+    body=(f'Thank you for submitting your application to be {article} {title} at Optiver. '
+          'Our team is reviewing your application.')
+    assert prior.ingest(store,mail(job,subject='Your application has been received!',body=body))
+    with pytest.raises(Blocked,match='prior_application_email'):
+        store._check_budget(job,store.settings())
+    for other in (title.split(' - ')[0],title+' II',title.split(' - ')[0]+' - Query Engines'):
+        assert not prior.matches(store,{**job,'title':other})
+    assert not prior.matches(store,{**job,'company':'Other'})
+    assert not store.db.execute('SELECT 1 FROM applications').fetchone()
+
+
 def test_receipt_with_appreciation_for_an_exact_role_is_detected(store,optiver):
     body=(f'Thank you for your interest in a future with Optiver. We appreciate you taking the time '
           f'to apply for the {optiver["title"]} position. Our team will review your qualifications.')
@@ -1091,3 +1109,60 @@ def test_company_search_matches_exact_key_prefixes_from_an_index(store, monkeypa
     assert 'USING INDEX jobs_company' in plans, plans
     plan=' '.join(row[3] for row in store.db.execute('EXPLAIN QUERY PLAN SELECT DISTINCT company FROM jobs'))
     assert 'COVERING INDEX jobs_company' in plan, plan
+
+
+def test_mail_budget_leaves_room_for_another_role_in_a_checked_company(store, optiver, monkeypatch):
+    from hireme.worker import cycle
+
+    unsearched = {**optiver, 'id': 'unsearched', 'company': 'Example East',
+                  'url': 'https://job-boards.greenhouse.io/exampleeast/jobs/517'}
+    fresh = {**optiver, 'id': 'fresh', 'title': 'Platform Engineer Intern Summer 2027',
+             'url': 'https://job-boards.greenhouse.io/optiverus/jobs/518'}
+    store.upsert_job(unsearched)
+    store.upsert_job(fresh)
+    store.update_settings({'gmail_prior_applications': True, 'max_attempts_per_cycle': 1})
+    scores = {optiver['id']: 100, 'unsearched': 80, 'fresh': 60}
+    monkeypatch.setattr('hireme.worker.eligible', lambda job, *args: (scores[job['id']], {}))
+    service = Mailbox(optiver)
+    monkeypatch.setattr(prior, 'GmailClient', lambda _: SimpleNamespace(email='test@candidate.invalid', service=service))
+    result = cycle(store, Path('.'), discover=False, job_ids=list(scores), browser_factory=ReachedBrowser)
+    assert result['attempts'] == 1
+    assert result['confirmed'] == 0
+    assert [r[0] for r in store.db.execute("SELECT subject FROM events WHERE kind='fixture_browser_reached'")] == ['fresh']
+    assert all('Example East' not in request['q'] for request in service.lists)
+    assert prior.matches(store, optiver)
+
+
+@pytest.mark.parametrize('receipt_first', [True, False])
+def test_exact_role_receipt_survives_later_company_hold_and_worker_report(store, job, monkeypatch, capsys, receipt_first):
+    from hireme import cli
+    from hireme.company_controls import skip_company
+    from hireme.discovery import source_result
+
+    received = {**job, 'company': 'Terranova', 'title': 'Berkeley AI Intern (Part-Time)'}
+    unrelated = {**job, 'id': digest('other-terranova'), 'url': job['url'] + '-other', 'company': 'Terranova'}
+    for row in (received, unrelated):
+        store.upsert_job(row)
+    def receive():
+        assert prior.ingest(store, mail(received, age=3 * 86400))
+        receipt = prior.matches(store, received)[0]
+        assert receipt['state'] == 'pending'
+        return receipt
+
+    if receipt_first:
+        original = receive()
+    skip_company(store, unrelated['id'])
+    if receipt_first:
+        assert dict(store.db.execute('SELECT job_id,reason FROM job_holds'))[received['id']] == 'prior_application_email'
+    source_result(store, 'fixture', [received, unrelated])
+    if not receipt_first:
+        original = receive()
+    monkeypatch.setattr('hireme.platform_browser.ConnectedBrowser',
+                        lambda *a: pytest.fail('A received or excluded role reached the browser'))
+    cli.main(['--data-dir', str(store.root), 'run', '--no-discovery', '--prepare-only'])
+    result = json.loads(capsys.readouterr().out)
+    assert result['attempts'] == result['confirmed'] == 0
+    assert dict(store.db.execute('SELECT job_id,reason FROM job_holds')) == {
+        received['id']: 'prior_application_email', unrelated['id']: 'company_blocked'}
+    assert prior.matches(store, received)[0] == original
+    assert not store.db.execute('SELECT 1 FROM applications').fetchone()

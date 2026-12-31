@@ -114,6 +114,7 @@ REASON_GUIDANCE = {
     'browser_error': ('The application browser encountered a problem', 'Review the posting and recorded details. Uncertain submissions stay held.'),
     'document_tampered': ('Your stored PDF needs attention', 'Reimport the matching original PDF in Your facts to restore its private copy, then review the application before starting another batch.'),
     'model_budget_exhausted': ('Model allowance reached', 'A fresh allowance can resume model-only work. Missing personal answers remain held until their supporting information changes.'),
+    'provider_rate_limited': ('Model provider limit reached', 'The worker will check model availability in a later batch.'),
     'confirmation_missing': ('Employer confirmation is missing', 'Review the employer result and saved application history. A browser success value alone does not count as a completed application.'),
     'stale_writing_context': ('A saved written answer is being refreshed', 'The worker rewrites it from your current sources on the next attempt.'),
     'missing_answers': ('Some answers are needed', 'Answer them under Needs you, or once for every employer under Your facts → Add context.'),
@@ -177,6 +178,7 @@ def actionable_question_sql(alias='q', allowed_ats=()):
         'lever':"excluded.host IN ('jobs.lever.co','jobs.eu.lever.co')",
         'workday':"excluded.host LIKE '%.myworkdayjobs.com'",
         'icims':"(excluded.host LIKE '%.icims.com' OR excluded.host='careers.amd.com')",
+        'workable':"excluded.host='apply.workable.com'",
     }
     if 'other' in allowed_ats:
         hosts['other']='NOT ('+' OR '.join(hosts.values())+')'

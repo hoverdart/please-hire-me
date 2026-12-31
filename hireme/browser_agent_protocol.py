@@ -385,6 +385,9 @@ class UIOperation:
             import html
             text=html.unescape(re.sub(r'<[^>]+>',' ',body.decode('utf-8',errors='replace')))
             if self.agent._receipt(text,self.agent.receipt_baseline):self.accepted=True
+        if self.final and ok:
+            from .workable import application_accepted
+            if application_accepted(self.job,request,status,data):self.accepted=True
         if self.final and ok and looks_final(request) and isinstance(data,dict):
             remote=data.get('id')
             if isinstance(remote,str) and re.fullmatch(r'[A-Za-z0-9._~-]{1,300}',remote):

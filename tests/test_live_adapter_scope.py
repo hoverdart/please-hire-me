@@ -20,8 +20,8 @@ def test_unreviewed_live_adapter_holds_before_navigation_applicant_values_or_int
 
 
 def test_unreviewed_adapter_keeps_local_preparation_without_final_authority(store,monkeypatch,job):
-    url='https://apply.workable.com/acme/j/synthetic'
-    candidate={**job,'url':url,'host':'apply.workable.com','id':digest(url)}
+    url='https://jobs.smartrecruiters.com/Acme/synthetic'
+    candidate={**job,'url':url,'host':'jobs.smartrecruiters.com','id':digest(url)}
     store.upsert_job(candidate)
     monkeypatch.setattr('hireme.browser.public_host',lambda host:True)
     html=(Path(__file__).parent/'fixtures/application.html').read_text()

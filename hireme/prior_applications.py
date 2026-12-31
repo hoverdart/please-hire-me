@@ -100,6 +100,9 @@ def _role_matches(title,text):
         # A complete role phrase is required. "Software Engineer" cannot
         # consume "Senior Software Engineer" or "Software Engineer Intern".
         prefix=(not before or re.search(r'\b(?:(?:application|candidacy|appl(?:ied|ying))\s+(?:for|to)(?:\s+(?:the|our|a|an))?|(?:position|role)\s+(?:of|as)|your application)$',before)
+                # Lever receipts may put the sole role identity between
+                # "submitting your application to be a" and "at <company>".
+                or re.search(r'\b(?:thank you|thanks) for submitting your application to be an?$',before)
                 or re.fullmatch(_TIMED_APPLY+r' (?:for|to)(?: (?:the|our|a|an))?',
                                 _normalized(re.split(r'[.!?;]',text[:match.start()])[-1])))
         boundary=bool(re.match(r'''^[\s)\]}"']*(?:[.!?;]|[,:]\s+(?:and|but|we|our|you|your|please|thank|thanks)\b)''',text[match.end():]))
@@ -299,6 +302,15 @@ def check_saved(store, job):
         raise Blocked('prior_application_email', 'Email indicates an earlier application for this role. Review Past applications in Connections before applying again.')
 
 
+def company_hold(store, job):
+    """A future company exclusion cannot supersede evidence for this posting."""
+    try:
+        check_saved(store, job)
+    except Blocked as receipt:
+        return receipt
+    return Blocked('company_blocked')
+
+
 def _scope(store, company):
     return store.company(company) if company else '*'
 
@@ -432,6 +444,22 @@ def scan(store, *, company=None, restart=False, client_factory=None, work_deadli
                 if next_page and state and next_page==state['next_page']:raise ValueError('Repeated cursor')
                 save()
             processed=added=0;deadline=time.monotonic()+30
+            if pending:
+                # Reports list many employers and recur in every overlapping
+                # search. Only an accepted send to this authenticated mailbox
+                # identifies an exact self-report. Never exclude a thread,
+                # subject, forwarded copy, or an uncertain dispatch.
+                marks=','.join('?' for _ in pending)
+                reports={r[0] for r in store.db.execute(f"""
+                    SELECT o.provider_id FROM report_dispatch d CROSS JOIN report_outbox o
+                    ON o.id=d.report_id WHERE d.outcome='accepted' AND o.state='sent'
+                    AND o.recipient=? AND o.provider_id IN ({marks})""",
+                    (client.email.casefold(),*pending))}
+                if reports:
+                    remaining=[identity for identity in pending if identity not in reports]
+                    processed=len(pending)-len(remaining)
+                    pending=remaining
+                    save()
             if work_deadline is not None:deadline=min(deadline,work_deadline)
             for identity in list(pending):
                 if time.monotonic()>=deadline: break

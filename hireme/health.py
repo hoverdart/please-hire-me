@@ -85,6 +85,15 @@ def check_health(root, *, services=True, verify_login=True, clock=None, dashboar
             try:progress=json.loads(run['detail'])
             except (TypeError,ValueError):progress={}
             if isinstance(progress,dict):
+                if progress.get('phase')=='preflight' and run['status']=='blocked':
+                    reason=progress.get('reason')
+                    if isinstance(reason,str) and reason.isidentifier() and len(reason)<=80:
+                        result['latest_run']['reason']=reason
+                        if settings['live_enabled']:failures.append(reason)
+                reasons=progress.get('reasons')
+                if (isinstance(reasons,dict) and reasons.get('provider_rate_limited')
+                        or str(progress.get('reason','')).split(':')[0]=='provider_rate_limited'):
+                    warnings.append('provider_rate_limited')
                 for key in ('mode','phase','phase_started','phase_seconds','screening_deferred'):
                     if key in progress:result['latest_run'][key]=progress[key]
             age=_age(run['finished'] or run['started'],clock)

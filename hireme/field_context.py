@@ -14,7 +14,7 @@ OFFICE_COMMUTE = re.compile(r'\bcommut(?:able|ing) distance (?:to|of|from)\b', r
 FLEXIBLE_START_CHOICES = re.compile(
     r'^what would be your preferred start date\?\s*please select one of the two options below\s*'
     r'\(or both, if you[’\']re available for either\)\.?[ *✱]*$',re.I)
-SENSITIVE_IDENTITY = re.compile(r'(?:transgender|LGBTQ(?:IA)?\+?) identity[? *✱]*', re.I)
+SENSITIVE_IDENTITY = re.compile(r'(?:(?:transgender|LGBTQ(?:IA)?\+?) identity|I identify as transgender)[?: *✱]*', re.I)
 DESIRED_TOTAL_COMPENSATION = re.compile(
     r'(?:what is your )?(?:desired|expected) total compensation(?: range)?[? *✱:]*', re.I)
 APPLICANT_VIDEO_LINK = re.compile(
@@ -28,6 +28,14 @@ EMPLOYEE_REFERRAL_FOLLOWUP = re.compile(
     r'please type the full name of the referring employee\.\s+if not,? please type in ["“]n/a["”]\.?[ *✱]*$',
     re.I,
 )
+
+def communication_preference(field):
+    # A channel opt-in can link to the very same policies as an application
+    # agreement. The choice itself needs a separate applicant preference.
+    controls = ' '.join((field['label'], *(s for s in field.get('options') or [] if isinstance(s,str))))
+    return bool(re.search(r'\b(?:marketing|promotional|newsletter|job alerts?|SMS|text messages?|WhatsApp)\b',
+                          controls, re.I))
+
 
 def requires_application_approval(field):
     if field.get('application_agreement_job'):
@@ -67,8 +75,19 @@ def availability_conflict(field, job):
     return bool(posting_years and question_years.isdisjoint(posting_years))
 
 
+# The outcome of another application may change at any time. Neither a resume
+# nor an old generated answer establishes a current offer or decision deadline.
+CURRENT_OFFER = re.compile(
+    r'\b(?:(?:current|active|outstanding|pending|other|competing|existing|accepted|received) (?:job )?offers?'
+    r'|(?:have|hold|received|accepted) (?:an?|any|other|another) (?:other |job )?offers?'
+    r'|(?:offer|decision|recruiting[- ]process) deadlines?)\b', re.I)
+
+
 def protected_from_model(field):
     label=field['label']
+    if CURRENT_OFFER.search(' '.join((label,field.get('help_text') or ''))):return True
+    if communication_preference(field) and re.search(r'\b(?:consent|receive|receiving|opt[ -]?in|sign up)\b',label,re.I):
+        return True
     if (OFFICE_COMMUTE.search(label) or SENSITIVE_IDENTITY.fullmatch(label.strip())
             or DESIRED_TOTAL_COMPENSATION.fullmatch(label.strip())
             or FLEXIBLE_START_CHOICES.fullmatch(label.strip()) or APPLICANT_VIDEO_LINK.search(label)):
@@ -120,8 +139,11 @@ def model_derivable(field):
     both before anything is cached.
     """
     if not protected_from_model(field):return False
+    if communication_preference(field) and (requires_application_approval(field)
+            or re.search(r'\b(?:consent|receive|receiving|opt[ -]?in|sign up)\b',field['label'],re.I)):
+        return False
     text=' '.join((field['label'],field.get('help_text') or ''))
-    if APPLICANT_VIDEO_LINK.search(field['label']) or NEVER_MODEL.search(text):return False
+    if APPLICANT_VIDEO_LINK.search(field['label']) or NEVER_MODEL.search(text) or CURRENT_OFFER.search(text):return False
     # Pay answers come only from the confirmed salary fact, deterministically.
     from .compensation import disclosed_hourly_rate
     return not (DESIRED_TOTAL_COMPENSATION.fullmatch(field['label'].strip())

@@ -48,3 +48,97 @@ def test_sweep_skips_peer_boards(pair, monkeypatch, tmp_path):
 def test_disabled_coordination_reads_every_board(store):
     board_job(store, 'Acme', 'acme')
     assert discovery.peer_boards(store) == set()
+
+
+def test_prepare_cli_refills_peer_crowded_screening_window(pair, monkeypatch, capsys):
+    import json
+    from hireme import cli
+    from tests.test_peer import applied, posting
+
+    local, other, mailbox = pair
+    mine, theirs = company_owned_by('alpha'), company_owned_by('beta')
+    # The top 192 stale feed rows used to fill the entire screening window.
+    with local.transaction():
+        for number in range(192):
+            job = posting(local, theirs, suffix=str(number))
+            local.db.execute('UPDATE jobs SET score=1000 WHERE id=?', (job['id'],))
+        for number in range(6):
+            job = posting(local, mine, title=f'Software Engineer Intern Summer 2027 Team {number}')
+            local.upsert_job({**job, 'description': 'Build Python and TypeScript software.'})
+        claimed = posting(local, mine, title='Software Engineer Intern Summer 2027 Other')
+    applied(other, posting(other, mine, title=claimed['title']), state='unknown')
+    exchange(other, mailbox)
+    exchange(local, mailbox)
+
+    class FixtureBrowser:
+        def __init__(self, store): pass
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def apply(self, job, live):
+            assert not live and job['company'] == mine and job['id'] != claimed['id']
+            return 'prepared'
+
+    monkeypatch.setattr('hireme.platform_browser.ConnectedBrowser', FixtureBrowser)
+    cli.main(['--data-dir', str(local.root), 'run', '--prepare-only', '--no-discovery',
+              '--max-attempts', '6', '--limit', '6'])
+    result = json.loads(capsys.readouterr().out)
+    assert result['eligible'] == result['attempts'] == result['prepared'] == 6, json.dumps(result)
+    assert result['confirmed'] == 0
+    assert result['by_ats'] == {'discovered': {}, 'eligible': {'ashby': 6},
+                                'attempted': {'ashby': 6}, 'confirmed': {}}
+    assert result['screening_skips'] == {'peer_owned': 192, 'peer_applied': 1}
+    assert result['screening_deferred'] == 0
+
+
+def test_peer_exclusions_refill_rotating_holds_and_advance_the_cursor(pair):
+    from collections import Counter
+    from hireme.worker import SCREENING_QUERY, _application_ids
+
+    local, other, mailbox = pair
+    exchange(other, mailbox)
+    exchange(local, mailbox)
+    mine, theirs = company_owned_by('alpha'), company_owned_by('beta')
+    for n, company in enumerate([theirs] * 6 + [mine] * 8):
+        jid = f'held-{n:02}'
+        url = f'https://jobs.lever.co/{company}/{n}'
+        local.upsert_job({'id': jid, 'url': url, 'host': 'jobs.lever.co', 'company': company,
+                          'title': 'Engineering Intern', 'location': 'Remote', 'description': 'Summer', 'source': 'test'})
+        local.db.execute("UPDATE jobs SET status='blocked' WHERE id=?", (jid,))
+    skips = Counter()
+    options = dict(budget=4, peer_filter=peer.screening_filter(local, local.settings()), peer_skips=skips)
+    first, _, deferred, cursor = _application_ids(local, SCREENING_QUERY, (), [], **options)
+    assert first == ['held-06', 'held-07', 'held-08', 'held-09']
+    assert deferred == 4 and skips == {'peer_owned': 6}
+    local.event('screening_backlog_cursor', 'worker', cursor)
+    second, _, _, _ = _application_ids(local, SCREENING_QUERY, (), [], **options)
+    assert second == ['held-10', 'held-11', 'held-12', 'held-13']
+
+
+def test_peer_saturated_new_prefix_resumes_at_next_ranked_posting(pair):
+    from collections import Counter
+    from hireme.worker import SCREENING_QUERY, _application_ids
+    from tests.test_peer import posting
+
+    local, other, mailbox = pair
+    exchange(other, mailbox)
+    exchange(local, mailbox)
+    mine, theirs = company_owned_by('alpha'), company_owned_by('beta')
+    expected = []
+    for n in range(20):
+        job = posting(local, theirs if n < 16 else mine, suffix=str(n))
+        local.db.execute('UPDATE jobs SET score=? WHERE id=?', (100-n, job['id']))
+        if n >= 16: expected.append(job['id'])
+    options = dict(budget=4, peer_filter=peer.screening_filter(local, local.settings()), peer_skips=Counter())
+    first, _, deferred, cursor = _application_ids(local, SCREENING_QUERY, (), [], **options)
+    assert first == [] and deferred == 4 and cursor
+    local.event('screening_backlog_cursor', 'worker', cursor)
+    second, _, _, _ = _application_ids(local, SCREENING_QUERY, (), [], **options)
+    assert second == expected
+
+
+def test_board_owner_keeps_reading_when_the_label_would_be_left_to_a_peer(pair):
+    alpha,beta,box=pair
+    board_job(alpha,company_owned_by('beta'),company_owned_by('alpha'))
+    exchange(beta,box)
+    exchange(alpha,box)
+    assert discovery.peer_boards(alpha)==set()

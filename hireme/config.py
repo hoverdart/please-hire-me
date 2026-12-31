@@ -98,8 +98,8 @@ def validate_settings(changes: dict, current: dict | None = None) -> dict:
     if s['uncertain_stop_scope'] not in ('posting','ats','worker'):raise ValueError('Invalid uncertainty stop scope')
     if s['uncertain_application_scope'] not in ('posting','company'):
         raise ValueError('Uncertain applications must hold their posting or company')
-    if (not isinstance(s['allowed_application_ats'],list) or len(s['allowed_application_ats'])>6
-            or any(a not in ('lever','ashby','greenhouse','workday','icims','other') for a in s['allowed_application_ats'])):
+    if (not isinstance(s['allowed_application_ats'],list) or len(s['allowed_application_ats'])>7
+            or any(a not in ('lever','ashby','greenhouse','workday','icims','workable','other') for a in s['allowed_application_ats'])):
         raise ValueError('Choose supported ATS names for the application scope')
     if len(set(s['allowed_application_ats']))!=len(s['allowed_application_ats']):
         raise ValueError('Choose each ATS only once')

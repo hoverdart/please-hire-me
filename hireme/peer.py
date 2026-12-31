@@ -5,7 +5,7 @@ networks may both apply. They never share a ledger, so they coordinate
 through the applicant's own mailbox:
 
 * Employers are split between the configured nodes by a stable hash of the
-  normalized company key. A node applies only to its own employers while
+  official board key, falling back to the normalized company name. A node applies only to its own employers while
   every other node is heard from, so the same requisition, role or company
   limit is never worked by two nodes at once.
 * After each change, a node mails itself (From and To are the applicant) a
@@ -31,8 +31,11 @@ import uuid
 import zlib
 from datetime import datetime, timezone
 from email.utils import getaddresses
+from functools import lru_cache
+from urllib.parse import urlsplit
 
-from .util import Blocked, application_history_keys, digest, now, role_key
+from .util import (Blocked, application_history_keys, application_identity,
+                   ashby_tenant_name, canonical_url, digest, now, role_key)
 
 SUBJECT = 'HireMeMaybe worker sync from '
 BEGIN = '-----BEGIN HIREME SYNC-----'
@@ -86,6 +89,39 @@ def _identity(key):
     return json.dumps(list(key), separators=(',', ':'))
 
 
+@lru_cache(maxsize=8192)
+def board_name(url):
+    """Stable routing only. Never substitute a board slug for an employer disclosure."""
+    identity = application_identity(url)
+    if identity[0] == 'ashby':
+        return ashby_tenant_name(identity[1])
+    if identity[0] in {'job-boards.greenhouse.io', 'job-boards.eu.greenhouse.io',
+                       'jobs.lever.co', 'jobs.eu.lever.co'}:
+        return identity[1]
+    if identity[0] in {'workday', 'workday-posting'}:
+        return identity[1].split('.')[0]
+    if identity[0] == 'url':
+        try:
+            parsed = urlsplit(canonical_url(url))
+        except ValueError:
+            return ''
+        if parsed.hostname == 'apply.workable.com':
+            match = re.fullmatch(r'/([A-Za-z0-9_-]+)/j/[A-Z0-9]{6,20}(?:/apply)?', parsed.path)
+            if match:
+                return match[1]
+    return ''
+
+
+def _posting_keys(url, internal_id, role):
+    keys = {_identity(k) for k in application_history_keys(url, internal_id)}
+    board = board_name(url)
+    if board:
+        # One extra comparison key keeps the v1 claim and original company
+        # label intact. Older readers still understand every posting key.
+        keys.add(_identity(('board-role', digest([board.casefold(), role]))))
+    return keys
+
+
 def claims(store, settings=None):
     s = store.settings() if settings is None else settings
     marks = ','.join('?' for _ in CLAIM_STATES)
@@ -99,12 +135,13 @@ def claims(store, settings=None):
         FROM job_decisions d JOIN jobs j ON j.id=d.job_id WHERE d.decision='manually_applied' ''', CLAIM_STATES)
     found = {}
     for row in rows:
+        role = role_key(row['title'] or '', row['location'] or '')
         try:
-            keys = sorted(_identity(k) for k in application_history_keys(row['url'], row['internal_id']))
+            keys = sorted(_posting_keys(row['url'], row['internal_id'], role))
         except ValueError:
             continue
         company = store.company(row['company'] or '', s)
-        entry = {'k': keys, 'c': company, 'r': role_key(row['title'] or '', row['location'] or ''), 's': row['state']}
+        entry = {'k': keys, 'c': company, 'r': role, 's': row['state']}
         found[digest(entry)] = entry
     return sorted(found.values(), key=lambda entry: (entry['c'], entry['r'], entry['k']))
 
@@ -168,14 +205,34 @@ def _text_part(part, depth=0):
     return ''
 
 
+def _combined(first, second):
+    # An ambiguous order may suppress a posting, never release an earlier
+    # claim. Ties arise both from Gmail and from legacy second-only stamps.
+    combined = {digest(claim):claim for claim in (*first, *second)}
+    if len(combined) > MAX_CLAIMS:
+        raise Blocked('peer_unverified','Peer lists exceed the claim limit')
+    return list(combined.values())
+
+
 def receive(store, client, settings=None):
     """Store the newest list from each peer. Returns the nodes updated."""
     s = store.settings() if settings is None else settings
     config = s['peer_coordination']
     peers = set(config['nodes']) - {config['node']}
     messages = client.service.users().messages()
-    listed = messages.list(userId='me', q='subject:"' + SUBJECT.strip() + '" newer_than:30d',
-                           labelIds=['SENT'], maxResults=30).execute().get('messages', [])
+    # A busy worker's own updates must not push its quieter peers off the
+    # first page. Search each configured node and still verify every header.
+    listed = []
+    received_at = dict(store.db.execute('SELECT node,received FROM peer_snapshots'))
+    for node in sorted(peers):
+        store.checkpoint()
+        query = 'subject:"' + SUBJECT + node + '" newer_than:30d'
+        if node in received_at:
+            # Keep an overlap at the Gmail server timestamp. A cached message
+            # id is skipped below without fetching its body a second time.
+            query += ' after:' + str(int(datetime.fromisoformat(received_at[node]).timestamp()) - 1)
+        listed.extend(messages.list(userId='me', q=query,
+                                    labelIds=['SENT'], maxResults=30).execute().get('messages', []))
     known = {row['message_id'] for row in store.db.execute('SELECT message_id FROM peer_snapshots')}
     newest = {}
     for item in listed:
@@ -183,6 +240,7 @@ def receive(store, client, settings=None):
         identity = item.get('id')
         if not isinstance(identity, str) or identity in known:
             continue
+        known.add(identity)
         message = messages.get(userId='me', id=identity, format='full').execute()
         labels = message.get('labelIds', [])
         if 'SENT' not in labels or 'DRAFT' in labels:
@@ -205,18 +263,27 @@ def receive(store, client, settings=None):
         if received > time.time() + 300:
             continue
         node = subject[1]
-        if node in newest and newest[node][0] >= received:
+        if node in newest and newest[node][0] > received:
             continue
         parsed = decode(_text_part(message.get('payload', {})), node)
         if parsed is not None:
+            if node in newest and newest[node][0] == received:
+                parsed['claims'] = _combined(newest[node][2]['claims'], parsed['claims'])
             newest[node] = (received, identity, parsed)
     updated = []
     with store.transaction():
         for node, (received, identity, parsed) in newest.items():
-            stamp = datetime.fromtimestamp(received, timezone.utc).isoformat(timespec='seconds')
-            row = store.db.execute('SELECT received FROM peer_snapshots WHERE node=?', (node,)).fetchone()
-            if row and row['received'] >= stamp:
-                continue
+            stamp = datetime.fromtimestamp(received, timezone.utc).isoformat(timespec='milliseconds')
+            row = store.db.execute('SELECT received,claims FROM peer_snapshots WHERE node=?', (node,)).fetchone()
+            if row:
+                prior = datetime.fromisoformat(row['received']).timestamp()
+                if prior > received:
+                    continue
+                if prior == received or ('.' not in row['received'] and int(prior) == int(received)):
+                    previous = json.loads(row['claims'])
+                    parsed['claims'] = _combined(previous, parsed['claims'])
+                    if parsed['claims'] == previous:
+                        continue
             store.db.execute('''INSERT INTO peer_snapshots VALUES(?,?,?,?,?,?) ON CONFLICT(node) DO UPDATE SET
                 message_id=excluded.message_id,received=excluded.received,generated=excluded.generated,
                 claims=excluded.claims,updated=excluded.updated''',
@@ -320,21 +387,35 @@ def skip_reason(store, job, settings=None):
     config = s['peer_coordination']
     if not config['enabled']:
         return None
+    return _posting_skip(store, job, s, _snapshots(store))
+
+
+def screening_filter(store, settings):
+    """Evaluate a bounded screening window against one view of the peer lists."""
+    if not settings['peer_coordination']['enabled']:
+        return None
     snapshots = _snapshots(store)
+    return lambda job: _posting_skip(store, job, settings, snapshots)
+
+
+def _posting_skip(store, job, settings, snapshots):
+    config = settings['peer_coordination']
     peers = set(config['nodes']) - {config['node']}
     if any(node not in snapshots for node in peers):
         return 'peer_unverified'
-    company = store.company(job.get('company') or '', s)
+    company = store.company(job.get('company') or '', settings)
+    board = store.company(board_name(job['url']), settings)
+    role = role_key(job.get('title') or '', job.get('location') or '')
     try:
-        identities = {_identity(k) for k in application_history_keys(job['url'], job.get('_greenhouse_internal_job_id'))}
+        identities = _posting_keys(job['url'], job.get('_greenhouse_internal_job_id'), role)
     except ValueError:
         identities = set()
-    role = (company, role_key(job.get('title') or '', job.get('location') or ''))
     for node in peers:
         snapshot = snapshots[node]
-        if identities & snapshot['keys'] or role in snapshot['roles']:
+        if (identities & snapshot['keys'] or (company, role) in snapshot['roles']
+                or board and (board, role) in snapshot['roles']):
             return 'peer_applied'
-    responsible = owner(config, company)
+    responsible = owner(config, board or company)
     if responsible == config['node']:
         return None
     stale = time.time() - snapshots[responsible]['received'] > config['stale_hours'] * 3600

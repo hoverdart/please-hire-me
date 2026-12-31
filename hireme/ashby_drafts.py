@@ -308,7 +308,8 @@ class AshbyDraft:
                 raise Blocked('ashby_draft_unsupported','A visible Ashby control has no reviewed native identity or encoding')
             requirement=matches[0].get('required',{}).get(path)
             if type(requirement) is bool and requirement!=bool(field.get('required')):
-                raise Blocked('form_changed','The native question requiredness differs from its visible control')
+                raise Blocked('form_changed','The native question requiredness differs from its visible control: '
+                              +str(field.get('label',''))[:150])
         for answer in answers:
             field=answer['field'];path=field.get('ashby_path');entry=field.get('ashby_entry_id','')
             if field.get('ashby_texting_consent'):
@@ -365,6 +366,10 @@ class AshbyDraft:
                 value=[{'canonicalSchoolId':next(iter(choices)),'schoolName':value}]
             elif kind=='combobox' and metadata.get('type')=='Location':
                 fact_key=answer.get('provenance',{}).get('fact_key')
+                types=metadata.get('locationTypes')
+                if (field_key(field['label'])=='city' and types is not None
+                        and (not isinstance(types,list) or 'City' not in types)):
+                    raise Blocked('ashby_draft_unsupported','The provider did not request a city')
                 region=(fact_key=='state' and field_key(field['label'])=='state'
                         and 'Region' in (metadata.get('locationTypes') or []))
                 if fact_key!='location' and not region:

@@ -10,7 +10,11 @@ from .field_context import (APPLICANT_VIDEO_LINK, DESIRED_TOTAL_COMPENSATION, EM
 from .answer_context import GENERIC_WORK_COUNTRY, employment_country_question, work_country_location, us_city_location
 
 # Bump when deterministic resolution changes so unattempted holds can recheck.
-AUTOMATIC_ANSWER_VERSION=50
+AUTOMATIC_ANSWER_VERSION=54
+ROLE_START_QUESTION = re.compile(
+    r'(?:(?:when can you start|when (?:are you|would you be) available to start)'
+    r'(?: (?:the|this) (?:new )?(?:role|position|job))?'
+    r'|when is the earliest you (?:would (?:want|like) to|could|can) start(?: working(?: with us)?)?)[? *✱:]*', re.I)
 PRIMARY_WORK_LOCATION = re.compile(r'where will you primarily be working from if hired[? *]*', re.I)
 INDUSTRY_YEARS_QUESTION = re.compile(r'how many years of industry experience do you have[? *]*', re.I)
 WRITING_SOURCE_VERSION = 4
@@ -195,8 +199,9 @@ def field_key(label):
     if re.match(r'when will you be available to work as a full.time,? permanent employee\?',label):return 'fulltime_start'
     if re.fullmatch(r'if offered a full.time position upon graduation,? what is your earliest available start date',label):return 'fulltime_start'
     if re.fullmatch(r'if given a return offer(?: \(not guaranteed\))?,? what year would you be able to start',label):return 'fulltime_start'
-    if re.fullmatch(r'(?:earliest (?:available )?start(?: date)?|available start date|start date availability)',label):return 'earliest_start'
+    if re.fullmatch(r'(?:what is your )?(?:earliest (?:available )?start(?: date)?|available start date|start date availability)',label):return 'earliest_start'
     if re.fullmatch(r'what is the earliest date you are available to start (?:this|the) (?:position|role|job)',label):return 'earliest_start'
+    if ROLE_START_QUESTION.fullmatch(label):return 'earliest_start'
     if re.search(r'\bhigh school\b',label):
         # "Month and year" asks for the confirmed month, not only its year.
         if re.search(r'graduat',label) and re.search(r'\bmonth\b',label) and re.search(r'\byear\b',label):return 'high_school_graduation'
@@ -242,13 +247,16 @@ def field_key(label):
     if re.search(r'\bdegree\b.*\b(?:currently pursuing|pursuing|working (?:toward|towards|on))\b',label) and not re.search(r'completed|earned|obtained',label):return 'degree'
     if re.search(r'when.*(?:expect|plan).*graduat|(?:expected|anticipated).*graduation|what year.*graduat|^when (?:do|will) you graduate$',label):return 'graduation'
     if 'highest' in label and re.search(r'education|degree',label):return 'highest_completed_degree'
+    if re.search(r'\b(?:able|eligible|authori[sz]ed|permitted)\b.*\bwork\b.*(?:united states|u\.s\.|\bus\b).*\bwithout\b.{0,30}\bsponsor',label):return 'unrestricted_authorization'
     if re.search(r'(?:will|do).*(?:require|need).*sponsor|(?:require|need).*employment visa',label):return 'needs_sponsorship'
-    if re.search(r'(?:authorized|eligible|authorization).*(?:work|employment).*(?:united states|u\.s\.|\bus\b)',label):return 'work_authorized_us'
+    if re.search(r'(?:authorized|eligib\w*|authorization).*(?:work|employment).*(?:united states|u\.s\.|\bus\b)',label):return 'work_authorized_us'
     if re.search(r'currently located.*(?:office|on.site|in.person)',label):return None
     if (re.search(r'\b(?:office|on.?site|in.person|hybrid|headquarters|hq)\b',label)
             and re.search(r'\b(?:are you|is that|is this) (?:ok|okay|fine|comfortable) with (?:this|that|the) (?:requirement|arrangement|schedule|expectation)',label)):
         return 'onsite'
-    if re.search(r'(?:open|willing|comfortable).*(?:in.person|on.?site|in office)|^i understand that this position requires me to work on.site|(?:can|able to).*work (?:from|at|in).*(?:office|headquarters|\bhq\b)',label):return 'onsite'
+    if (re.search(r'\bable to work (?:on.?site|in.person|in(?: the)? office)\b',label)
+            and not re.search(r'\b(?:live|reside|commut|relocat|located)\w*',label)):return 'onsite'
+    if re.search(r'(?:open|willing|comfortable).*(?:in.person|on.?site|in(?: the)? office)|^i understand that this position requires me to work on.site|(?:can|able to).*work (?:from|at|in).*(?:office|headquarters|\bhq\b)',label):return 'onsite'
     if 'office' in label and re.search(r'willing and able to accommodate this work environment',label):return 'onsite'
     if (re.search(r'\b(?:on.?site|in.?office|in.person)\b.{0,40}\b(?:five|5|four|4) days (?:a|per) week|\b(?:fully|full.time) (?:on.?site|in.?office|in.person)\b',label)
             and re.search(r'\b(?:are you able|can you|will you be able|are you willing|able to (?:meet|commit)|comfortable)\b|^this (?:role|position) (?:is|requires)',label)
@@ -629,6 +637,17 @@ def _employer_authorization_support(store,field,context):
     if (status_prompt or options) and options.count(value)!=1:return None
     return {'value':value,'provenance':{'employer_authorization_support':{
         key+'_revision':facts[key]['revision'] for key in premises}}}
+
+
+def _workable_address(store,host,field):
+    """Workable's standard Address asks for "city, region, and country"."""
+    if host!='apply.workable.com' or field.get('options') or field.get('type') not in ('text','search'):return None
+    label=' '.join(field['label'].split()).strip(' *✱:').casefold()
+    if label not in {'address','address (optional)'}:return None
+    facts=store.facts();keys=('city','state','country')
+    if not all(facts.get(key,{}).get('value') for key in keys):return None
+    return {'value':', '.join(facts[key]['value'] for key in keys),
+            'provenance':{'workable_address':{key+'_revision':facts[key]['revision'] for key in keys}}}
 
 
 def _student_visa_answer(store,field,context):
@@ -1164,8 +1183,8 @@ def _compatible_binding(key, label):
         'summer_2027_relocate':r'relocat', 'summer_2027_available':r'availab|commit',
         'worked_outside_resume':r'work|employ|perform services|provide services', 'contacts_outside_resume':r'contact|know anyone|family|relative|related to|referred|spouse|partner',
         'needs_sponsorship':r'sponsor|visa|immigration|h.?1b',
-        'work_authorized_us':r'authoriz|eligible to work|work permit|legally.*work|right.*work',
-        'unrestricted_authorization':r'authoriz|work permit|legally.*work|right.*work',
+        'work_authorized_us':r'authoriz|eligib\w* to work|work permit|legally.*work|right.*work',
+        'unrestricted_authorization':r'authoriz|work permit|legally.*work|right.*work|work\b.*\bwithout\b.{0,30}\bsponsor',
         'us_person':r'(?:u\.?s\.?|united states) person|itar|export.*person',
         'citizenship':r'citizen|nationality',
         'professional_years':r'years?.*(?:experience|professional|work)|experience.*years?',
@@ -1204,8 +1223,27 @@ def _finra_license_followup(label,context):
     return bool(previous and field_key(previous[-1]['field']['label'])=='finra_registered')
 
 
-def _field_fact_key(store,label,context):
-    key=field_key(label)
+def widget_key(field):
+    """An Ashby city lookup needs the full place to disambiguate names."""
+    key=field_key(field['label'])
+    if (key=='city' and field.get('type')=='combobox' and field.get('ashby_path')
+            and field.get('ashby_entry_id') and re.fullmatch(
+                r'city where you (?:currently )?(?:live|reside)[? *✱:]*',field['label'].strip(),re.I)):
+        return 'location'
+    return key
+
+
+def _role_start_key(context):
+    if not context.get('title'):return None
+    from .policy import employment_kind
+    return {'internship': 'internship_start', 'new-grad': 'fulltime_start'}.get(employment_kind(context))
+
+
+def _field_fact_key(store,field,context):
+    label=field['label']
+    if ROLE_START_QUESTION.fullmatch(' '.join(label.split())):
+        return _role_start_key(context)
+    key=widget_key(field)
     if key in {'internship_start','internship_end'}:
         from .policy import employment_kind
         if not context.get('title') or employment_kind(context)!='internship':return None
@@ -1218,6 +1256,8 @@ def _field_fact_key(store,label,context):
 
 def _compatible_field(key, field, context=None):
     label=field['label']
+    if ROLE_START_QUESTION.fullmatch(' '.join(label.split())):
+        return key is not None and key == _role_start_key(context or {})
     if key=='location' and PRIMARY_WORK_LOCATION.fullmatch(label.strip()):
         location=(context or {}).get('location','')
         return bool(re.fullmatch(r'remote\s*[,;·-]?\s*(?:united states|usa?)',location.strip(),re.I))
@@ -1269,7 +1309,10 @@ def _work_status_answer(store, field, key, context):
     if citizen and value!=('No' if key=='needs_sponsorship' else 'Yes'):raise Blocked('mapping_review','Conflicting US citizenship and work-status facts')
     provenance={key+'_revision':fact['revision']} if fact else {'citizenship_revision':citizenship['revision']}
     options=field.get('options',[])
-    if not fact and (not options or set(options)=={'Yes','No'}):return {'value':value,'provenance':provenance}
+    if not fact and not options:return {'value':value,'provenance':provenance}
+    # Plain two-way choices, whatever their case ("YES" / "NO").
+    if not fact and len(options)==2 and {o.strip().casefold() for o in options}=={'yes','no'}:
+        return {'value':next(o for o in options if o.strip().casefold()==value.casefold()),'provenance':provenance}
     # A choice referring to the role's location needs US posting evidence even
     # when the question itself mentions the United States.
     if not _us_location(work_country_location(context)):return None
@@ -1733,6 +1776,17 @@ def resolve(store, host, field, provider=None, context=None):
     if field.get('type')=='combobox' and not options:
         if field.get('required') or field.get('value'):raise Blocked('unsupported_widget',label+' — dropdown options were not available for validation')
         return None
+    city_lookup=field_key(label)=='city' and widget_key(field)=='location'
+    if city_lookup:
+        # A city name alone can match multiple places. Only the complete
+        # confirmed location can select an official provider object.
+        facts=store.facts()
+        location=facts.get('location',{}).get('value','')
+        city=facts.get('city',{}).get('value','')
+        if ',' not in location or city and location.split(',')[0].strip().casefold()!=city.strip().casefold():
+            if field.get('required') or field.get('value'):raise Blocked('missing_fact',label)
+            return None
+        provider=None
     pending_binding=None
     from .materials import writing_context,writing_context_hash
     source_hash=writing_context_hash(store,context)
@@ -1753,6 +1807,7 @@ def resolve(store, host, field, provider=None, context=None):
     # This historical date cannot be inferred from a college start date. It
     # must use the explicit fact, including when older model writing is cached.
     explicit_year=field_key(label)=='high_school_graduation_year'
+    exact_date=field_key(label) in {'internship_start','internship_end','fulltime_start'} or ROLE_START_QUESTION.fullmatch(' '.join(label.split()))
     exact_name=field.get('type')=='text' and field_key(label)=='full_name' and 'full_name' in store.facts()
     graduation_confirmation=_graduation_confirmation(store,field) or _closest_graduation_month(store,field)
     saved=None if graduation_confirmation or student_confirmation else store.saved_answer(host,label,options,field=field,context=context)
@@ -1788,7 +1843,8 @@ def resolve(store, host, field, provider=None, context=None):
         if field.get('required') or filled:raise Blocked('application_agreement_review',label)
         return None
     if not saved:
-        ordinary=(employer_relationship_disclosure(store,field,context)
+        ordinary=(_workable_address(store,host,field)
+                  or employer_relationship_disclosure(store,field,context)
                   or advertised_date_answers(field,context,store.facts(),store.settings())
                   or fixed_summer_program_dates(field,context,store.facts())
                   or advertised_schedule(field,context,store.facts(),store.settings())
@@ -1812,7 +1868,7 @@ def resolve(store, host, field, provider=None, context=None):
     # Chronological confirmations still use the current confirmed dates.
     from .page_answers import cached as page_cached
     stale_writing=None
-    writing=None if protected or exact_name or explicit_year or student_confirmation or graduation_confirmation or saved else (page_cached(store,host,field,context) or store.writing_answer(host,label,options))
+    writing=None if protected or city_lookup or exact_name or exact_date or explicit_year or student_confirmation or graduation_confirmation or saved else (page_cached(store,host,field,context) or store.writing_answer(host,label,options))
     if writing:
         try:
             _validate_writing(store,writing)
@@ -1833,7 +1889,7 @@ def resolve(store, host, field, provider=None, context=None):
         return None
     key=None;template=None;derived=student_confirmation;draft_rejection=None
     if saved:
-        exact=_field_fact_key(store,label,context)
+        exact=_field_fact_key(store,field,context)
         if field.get('section')=='education' and re.fullmatch(r'(start|end) date (month|year)\s*\*?',label,re.I):
             exact='college_start' if label.lower().startswith('start') else 'graduation'
         legacy_literal=not saved['fact_key'] and not store.db.execute('SELECT 1 FROM question_contexts WHERE id=?',(saved['id'],)).fetchone()
@@ -1859,7 +1915,7 @@ def resolve(store, host, field, provider=None, context=None):
         provenance=({'fact_key':key,'revision':fact['revision']} if key and fact['value']!=saved['value']
                     else {'answer_id':saved['id'],'revision':saved['revision']})
     else:
-        key=None if student_confirmation else _field_fact_key(store,label,context)
+        key=None if student_confirmation else _field_fact_key(store,field,context)
         if key and not _compatible_field(key,field,context):raise Blocked('mapping_review',label)
         if key=='name_pronunciation' and key not in store.facts():
             derived=_context_pronunciation(store,field)

@@ -190,6 +190,24 @@ def test_terms_opt_in_does_not_sign_unrelated_or_personal_disclosures(store,job,
     assert employer_application_terms(question,job,store.facts()) is None
 
 
+@pytest.mark.parametrize('label',['Consent to receiving WhatsApp messages','Communication consent'])
+def test_application_terms_never_opt_into_a_messaging_channel(store,job,package,label):
+    from hireme.field_context import protected_from_model, model_derivable
+    question=field(label,type='radio',options=['Yes - I consent to receiving WhatsApp messages',
+                                               'No - I do not consent to receiving WhatsApp messages'],
+                   help_text='Check Yes or No to indicate your agreement. Privacy Policy and Terms and Conditions.')
+    store.put_facts({'accept_employer_application_terms':'Yes','sms':'No'})
+    assert protected_from_model(question) and not model_derivable(question)
+    with pytest.raises(Blocked,match='application_agreement_review'):
+        resolve(store,job['host'],question,context=job)
+    from hireme.application_preferences import _answer
+    stale=_answer(question,question['options'][0],{
+        'accept_employer_application_terms':store.facts()['accept_employer_application_terms']['revision']},job)
+    current={**package,'answers':[*package['answers'],{'field':question,**stale}],'facts_hash':digest(store.facts())}
+    with pytest.raises(Blocked):
+        validate_package(store,job,current)
+
+
 def test_customer_partner_answer_requires_both_confirmed_employers(store,job):
     job={**job,'company':'Q2'}
     history={'organization':'Current Company','title':'Engineer','current':True}
