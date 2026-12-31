@@ -174,8 +174,19 @@ def receive(store, client, settings=None):
     config = s['peer_coordination']
     peers = set(config['nodes']) - {config['node']}
     messages = client.service.users().messages()
-    listed = messages.list(userId='me', q='subject:"' + SUBJECT.strip() + '" newer_than:30d',
-                           labelIds=['SENT'], maxResults=30).execute().get('messages', [])
+    # A busy worker's own updates must not push its quieter peers off the
+    # first page. Search each configured node and still verify every header.
+    listed = []
+    received_at = dict(store.db.execute('SELECT node,received FROM peer_snapshots'))
+    for node in sorted(peers):
+        store.checkpoint()
+        query = 'subject:"' + SUBJECT + node + '" newer_than:30d'
+        if node in received_at:
+            # Keep an overlap at the Gmail server timestamp. A cached message
+            # id is skipped below without fetching its body a second time.
+            query += ' after:' + str(int(datetime.fromisoformat(received_at[node]).timestamp()) - 1)
+        listed.extend(messages.list(userId='me', q=query,
+                                    labelIds=['SENT'], maxResults=30).execute().get('messages', []))
     known = {row['message_id'] for row in store.db.execute('SELECT message_id FROM peer_snapshots')}
     newest = {}
     for item in listed:
@@ -183,6 +194,7 @@ def receive(store, client, settings=None):
         identity = item.get('id')
         if not isinstance(identity, str) or identity in known:
             continue
+        known.add(identity)
         message = messages.get(userId='me', id=identity, format='full').execute()
         labels = message.get('labelIds', [])
         if 'SENT' not in labels or 'DRAFT' in labels:

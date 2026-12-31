@@ -219,3 +219,23 @@ def test_invalid_configuration_is_rejected(value):
 def test_disabled_coordination_changes_nothing(store):
     assert peer.skip_reason(store, posting(store, 'acme')) is None
     assert peer.sync(store, client_factory=lambda _s: pytest.fail('no mail access')) is None
+
+
+def test_busy_worker_cannot_bury_peer_snapshot(pair):
+    alpha,beta,box=pair
+    peer.publish(beta,Client(box))
+    for _ in range(31):
+        peer.publish(alpha,Client(box),force=True)
+
+    class Targeted(Client):
+        def list(self,userId,q,labelIds,maxResults):
+            assert 'subject:"'+peer.SUBJECT+'beta"' in q
+            assert labelIds==['SENT']
+            found=[{'id':k} for k,m in self.box.messages.items()
+                   if any(h['name']=='Subject' and h['value']==peer.SUBJECT+'beta' for h in m['payload']['headers'])]
+            if alpha.db.execute('SELECT 1 FROM peer_snapshots').fetchone():
+                assert ' after:' in q
+            return Result({'messages':found[:maxResults]})
+
+    assert peer.receive(alpha,Targeted(box))==['beta']
+    assert peer.receive(alpha,Targeted(box))==[]
