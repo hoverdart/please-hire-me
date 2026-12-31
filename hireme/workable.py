@@ -85,8 +85,10 @@ def phone_widget(control):
     back to a phone value from this or any other field.
     """
     return control.evaluate('''input => {
-        const widget = input.closest('.iti.iti--separate-dial-code');
-        if (!widget) return null;
+        const widget = input.closest('.iti');
+        if (!widget || !widget.matches(
+            '.iti--separate-dial-code, .iti--input-container.iti--inline-country-selector'
+        )) return null;
         const phones = widget.querySelectorAll('input[type="tel"]');
         const codes = widget.querySelectorAll('.iti__selected-dial-code');
         if (phones.length !== 1 || phones[0] !== input || codes.length !== 1) return {};

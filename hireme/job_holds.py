@@ -320,7 +320,7 @@ def dependency(store, job, kind, reason=None, *, legacy_information=False, infor
         from .ashby_drafts import VERSION
         data['ashby_draft']=VERSION
     if _workable_phone_repair(store,job,reason):
-        data['workable_separate_dial_code']=1
+        data['workable_separate_dial_code']=2
     if _greenhouse_choice_repair(store,job,reason):
         data['greenhouse_choice_labels']=1
     if reason=='form_changed' and job.get('host')=='jobs.ashbyhq.com':
