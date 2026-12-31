@@ -41,12 +41,12 @@ def test_history_translation_cannot_return_an_unlisted_choice(store):
 ])
 def test_joint_program_can_use_one_literal_field_category_without_changing_history(store,options,expected):
     from hireme.workday_history import put,resolve_field,validate_answer
-    entry=put(store,'education',{'institution':'Fixture University','field_of_study':'Electrical Engineering and Computer Sciences'},source='Confirmed synthetic joint program',confirmed=True)
+    entry=put(store,'education',{'institution':'Fixture University','field_of_study':'Computer Sciences and Electrical Engineering'},source='Confirmed synthetic joint program',confirmed=True)
     field={'label':'Field of Study','type':'combobox','required':False,'section':'education',
            'history_entry_id':entry['id'],'history_key':'field_of_study','options':options}
     answer=resolve_field(store,field)
     assert answer['value']==expected
-    assert store.history_entries('education')[0]['values']['field_of_study']=='Electrical Engineering and Computer Sciences'
+    assert store.history_entries('education')[0]['values']['field_of_study']=='Computer Sciences and Electrical Engineering'
     validate_answer(store,answer)
     put(store,'education',{'institution':'Fixture University','field_of_study':'History'},entry_id=entry['id'],source='Corrected synthetic history',confirmed=True)
     with pytest.raises(Blocked):validate_answer(store,answer)
@@ -59,7 +59,7 @@ def test_joint_program_can_use_one_literal_field_category_without_changing_histo
 ])
 def test_joint_field_classification_does_not_invent_a_degree_or_choose_between_two_fields(store,label,options):
     from hireme.workday_history import put,resolve_field
-    entry=put(store,'education',{'institution':'Fixture University','field_of_study':'Electrical Engineering and Computer Sciences'},source='Confirmed synthetic joint program',confirmed=True)
+    entry=put(store,'education',{'institution':'Fixture University','field_of_study':'Computer Sciences and Electrical Engineering'},source='Confirmed synthetic joint program',confirmed=True)
     field={'label':label,'type':'combobox','required':False,'section':'education',
            'history_entry_id':entry['id'],'history_key':'field_of_study','options':options}
     with pytest.raises(Blocked,match='mapping_review'):resolve_field(store,field)

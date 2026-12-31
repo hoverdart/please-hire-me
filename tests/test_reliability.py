@@ -321,7 +321,7 @@ def test_related_legal_status_never_substitutes_for_requested_status(store,job,l
 @pytest.mark.parametrize('label,key,value',[
  ('This role is based out of our San Jose, CA office. Are you willing and able to accommodate this work environment?*','onsite','Yes'),
  ('Are you eligible to work in the country where this vacancy is posted?*','work_authorized_us','Yes'),
- ('Please enter the ZIP code of your primary residence in the United States.','postal_code','94704'),
+ ('Please enter the ZIP code of your primary residence in the United States.','postal_code','00001'),
  ('To be eligible for this position, your primary residence must be located in the United States. Please indicate the state in which you currently reside.*','state','CA'),
  ('Have you previously worked for Veeam (including as a contractor or intern)? Current Veeam employees are required to apply through the Internal Job Board.*','worked_outside_resume','No')])
 def test_real_veeam_wording_uses_confirmed_fact_without_model(store,job,label,key,value):

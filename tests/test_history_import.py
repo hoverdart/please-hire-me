@@ -142,13 +142,13 @@ def test_year_only_roles_are_separate_and_cross_employer_descriptions_are_not_pr
 
 
 def test_numeric_month_headers_keep_the_role_location_and_wrapped_accomplishments():
-    lines=['WORK EXPERIENCE','Example Labs • Berkeley, CA • 09/2026 - Present','Software Intern',
+    lines=['WORK EXPERIENCE','Example Labs • Oakland, CA • 09/2026 - Present','Software Intern',
            '• Built a Python service with','complete scheduling and recovery support.',
            'Earlier Employer • Remote • 4/2025 - 08/2025','Research Intern',
            '• Evaluated image processing.']
     proposals=history_import.candidates(lines)
     assert len(proposals)==2
-    assert proposals[0]['values']=={'organization':'Example Labs','location':'Berkeley, CA',
+    assert proposals[0]['values']=={'organization':'Example Labs','location':'Oakland, CA',
         'title':'Software Intern','start':'2026-09','current':True,
         'description':'• Built a Python service with complete scheduling and recovery support.'}
     assert proposals[1]['values']['title']=='Research Intern'
@@ -170,9 +170,9 @@ def test_invalid_numeric_month_does_not_become_a_valid_substring(month):
 
 def test_degree_before_institution_does_not_turn_a_major_into_a_degree():
     proposal=history_import.candidates(['EDUCATION','B.S. | Computer Science',
-        'Example University • GPA: 3.8/4.0 • 05/2028','Relevant Coursework: Algorithms'])[0]
+        'Example University • GPA: 3.61/4.0 • 05/2028','Relevant Coursework: Algorithms'])[0]
     assert proposal['values']=={'degree':'B.S.','field_of_study':'Computer Science',
-        'institution':'Example University','gpa':'3.8/4.0'}
+        'institution':'Example University','gpa':'3.61/4.0'}
     assert 'current' not in proposal['values'] and 'expected_end' not in proposal['values']
 
 

@@ -12,7 +12,7 @@ PHD_TITLE = 'PhD Research Intern - Cross-Disciplinary Vision Science - Summer 20
 
 @pytest.mark.parametrize('degree', ['BS', 'B.S.', "Bachelor's degree", 'Bachelor of Science', 'MS', 'Master of Science'])
 def test_doctoral_internship_title_excludes_confirmed_non_doctoral_degree(store, job, degree):
-    store.put_facts({'degree': degree, 'school': 'University of California, Berkeley'})
+    store.put_facts({'degree': degree, 'school': 'Fixture State University'})
     with pytest.raises(Blocked, match='degree_mismatch'):
         eligible({**job, 'title': PHD_TITLE}, store.settings(), store.facts())
 
@@ -25,7 +25,7 @@ def test_doctoral_title_uses_confirmed_current_degree(store, job, degree):
 
 @pytest.mark.parametrize('degree', [None, 'Engineering student', 'Professional degree'])
 def test_missing_or_unrecognized_current_degree_requires_review_without_institution_inference(store, job, degree):
-    store.put_facts({'school': 'University of California, Berkeley', 'highest_completed_degree': 'PhD'})
+    store.put_facts({'school': 'Fixture State University', 'highest_completed_degree': 'PhD'})
     if degree is not None: store.put_facts({'degree': degree})
     with pytest.raises(Blocked, match='degree_requirement_review'):
         eligible({**job, 'title': PHD_TITLE}, store.settings(), store.facts())
@@ -141,7 +141,7 @@ def test_graduate_alternative_does_not_invent_a_confirmed_masters_students_year(
     ('MS Software Engineering Internships Summer 2027', 'Build Python software.'),
 ])
 def test_required_graduate_study_excludes_confirmed_undergraduate_degree(store, job, title, description):
-    store.put_facts({'degree':'B.S.','school':'University of California, Berkeley'})
+    store.put_facts({'degree':'B.S.','school':'Fixture State University'})
     with pytest.raises(Blocked,match='degree_mismatch'):
         eligible({**job,'title':title,'description':job['description']+'\n'+description},store.settings(),store.facts())
 
@@ -154,7 +154,7 @@ def test_graduate_alternative_accepts_confirmed_masters_or_doctoral_study(store,
 
 @pytest.mark.parametrize('degree',[None,'Engineering student','Professional degree'])
 def test_graduate_requirement_does_not_infer_current_study_from_school_or_completed_degree(store,job,degree):
-    store.put_facts({'school':'University of California, Berkeley','highest_completed_degree':'MS'})
+    store.put_facts({'school':'Fixture State University','highest_completed_degree':'MS'})
     if degree is not None:store.put_facts({'degree':degree})
     with pytest.raises(Blocked,match='degree_requirement_review'):
         eligible({**job,'description':'Pursuing PhD or MS in Computer Science.'},store.settings(),store.facts())

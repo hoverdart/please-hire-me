@@ -173,7 +173,7 @@ def test_named_campus_radius_uses_confirmed_enrollment_and_revalidates(store,job
     from hireme.answers import resolve,validate_package
     from tests.test_answer_reuse import field
     monkeypatch.setattr('hireme.util.now',lambda:'2026-10-04T12:00:00+00:00')
-    store.put_facts({'school':'University of California, Berkeley','college_start':'2025-08','graduation':'2028-05'})
+    store.put_facts({'school':'UC Berkeley','college_start':'2025-08','graduation':'2028-05'})
     f=field('Do you currently attend a college or university within an 80-mile radius of San Francisco, CA? *','select',['Yes','No'])
     a=resolve(store,job['host'],f,context=job)
     assert a['value']=='Yes' and a['provenance']['campus_radius']['school_revision']==store.facts()['school']['revision']
@@ -186,8 +186,8 @@ def test_named_campus_radius_uses_confirmed_enrollment_and_revalidates(store,job
 def test_same_school_and_degree_synonyms_choose_known_equivalent_without_model(store,job):
     from hireme.answers import resolve
     from tests.test_answer_reuse import field
-    store.put_facts({'school':'University of California, Berkeley','degree':'B.S.'})
-    options=['University of California - Berkeley','University of California Berkeley','Berkeley College']
+    store.put_facts({'school':'University of Example, North','degree':'B.S.'})
+    options=['University of Example - North','University of Example North','North College']
     a=resolve(store,job['host'],field('School*','select',options),context=job)
     assert a['value'] in options[:2] and a['provenance']['fact_key']=='school'
     d=resolve(store,job['host'],field('Degree*','select',['Bachelors',"Bachelor's Degree",'Masters']),context=job)

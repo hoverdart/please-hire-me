@@ -657,7 +657,7 @@ def test_required_cdn_and_upload_metadata_reads_allowed_but_writes_denied(store,
 
 
 def test_realistic_profile_wording_and_writing_sample_reuse_submit_without_questions(store,ats,monkeypatch):
-    store.put_facts({'school':'University of California, Berkeley','degree':'B.S.','graduation':'2028-05'})
+    store.put_facts({'school':'Fixture State University','degree':'B.S.','graduation':'2028-05'})
     tid=store.put_template('project','I built a Python service and measured the effect of each change.')
     class Model:
         def __init__(self,*args):pass
@@ -845,7 +845,7 @@ def test_header_apply_button_does_not_compete_with_form_submit(store,ats):
 
 def test_dynamic_dropdown_options_do_not_change_form_contract():
     original={'label':'School','type':'combobox','required':False,'options':['A College'],'multiple':False,'maxlength':-1}
-    searched={**original,'options':['University of California, Berkeley']}
+    searched={**original,'options':['Fixture State University']}
     assert Browser._shape([original])==Browser._shape([searched])
     assert Browser._shape([original])!=Browser._shape([{**searched,'required':True}])
     assert Browser._shape([{**original,'type':'select'}])!=Browser._shape([{**searched,'type':'select'}])
@@ -1544,13 +1544,13 @@ def test_textarea_recovery_rejects_duplicate_labels(store,ats):
 @pytest.mark.parametrize('duplicate',[False,True])
 def test_ashby_rich_school_option_uses_exact_canonical_name(store,ats,duplicate):
     from hireme.answers import resolve
-    store.put_facts({'school':'University of California, Berkeley'})
+    store.put_facts({'school':'Fixture State University'})
     option='''<div role="option" onclick="document.querySelector('#school').value=this.querySelector('span').textContent">
-      <div><span class="_canonicalSchoolResultName_205">University of California, Berkeley</span><span>United States</span></div><span>berkeley.edu</span></div>'''
+      <div><span class="_canonicalSchoolResultName_205">Fixture State University</span><span>United States</span></div><span>academy.example.invalid</span></div>'''
     with Browser(store,test_url=ats[0]) as b:
         b.page.set_content('<label for="school">School Name</label><input id="school" role="combobox" aria-controls="schools"><div id="schools">'+option*(2 if duplicate else 1)+'</div>')
         fields=b._snapshot();f=fields[0]
-        assert f['options']==['University of California, Berkeley']
+        assert f['options']==['Fixture State University']
         a=resolve(store,'jobs.ashbyhq.com',f)
         if duplicate:
             with pytest.raises(Blocked,match='option_mismatch'):b._fill(a)

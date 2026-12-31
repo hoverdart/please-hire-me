@@ -44,8 +44,8 @@ def test_phone_country_uses_confirmed_residence_and_not_phone_prefix_alone(store
 
 
 def test_profile_question_variations_and_presentation_options(store,job):
-    store.put_facts({'school':'University of California, Berkeley','degree':'B.S.','onsite':'Yes','country':'United States'})
-    assert resolve(store,job['host'],field('Which college or university do you currently attend?*'))['value']=='University of California, Berkeley'
+    store.put_facts({'school':'Fixture State University','degree':'B.S.','onsite':'Yes','country':'United States'})
+    assert resolve(store,job['host'],field('Which college or university do you currently attend?*'))['value']=='Fixture State University'
     assert resolve(store,job['host'],field('Degree*','select',["Bachelor’s degree","Master’s degree"]))['value']=='Bachelor’s degree'
     assert resolve(store,job['host'],field('Will you now or in the future require sponsorship for employment visa status (e.g., H-1B status)?*','select',['Yes','No']))['value']=='No'
     assert resolve(store,job['host'],field('Are you open to working in-person in one of our offices 25% of the time?*','select',['Yes','No']))['value']=='Yes'
@@ -126,7 +126,7 @@ def test_single_company_specific_sample_is_adapted_not_copied(store,job):
 
 
 def test_closed_school_and_composite_job_board_option_use_known_sources(store,job):
-    store.put_facts({'school':'University of California, Berkeley'})
+    store.put_facts({'school':'Fixture State University'})
     a=resolve(store,job['host'],field('Which college or university do you currently attend?','select',['Harvard University','Other']))
     assert a['value']=='Other' and a['provenance']['fact_key']=='school'
     a=resolve(store,job['host'],field('How did you hear about this role?','select',['Employee Referral','University Career Center / Job Board']),context={**job,'source':'gh:acme'})

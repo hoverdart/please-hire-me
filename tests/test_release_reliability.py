@@ -61,7 +61,7 @@ def test_idme_graduation_year_cutoff_uses_confirmed_fact_without_model(store,job
     assert answer['value']==result and answer['provenance']['graduation_window_revision']==store.facts()['graduation']['revision']
 
 
-@pytest.mark.parametrize('score,result',[('3.8/4.0','3.5 - 3.99'),('3.49/4.0','3.49 - 3.0'),('4.0/4.0','4.0 or higher'),('2.99/4.0','2.99 or below')])
+@pytest.mark.parametrize('score,result',[('3.61/4.0','3.5 - 3.99'),('3.49/4.0','3.49 - 3.0'),('4.0/4.0','4.0 or higher'),('2.99/4.0','2.99 or below')])
 def test_idme_gpa_ranges_use_confirmed_fact_without_model(store,job,score,result):
     store.put_facts({'gpa':score})
     f={'label':'What is your cumulative GPA?*','type':'select','options':['2.99 or below','3.49 - 3.0','4.0 or higher','3.5 - 3.99'],'required':True,'maxlength':-1}
@@ -69,7 +69,7 @@ def test_idme_gpa_ranges_use_confirmed_fact_without_model(store,job,score,result
     assert answer['value']==result and answer['provenance']['fact_key']=='gpa'
 
 
-@pytest.mark.parametrize('score,options',[('3.8/5.0',['3.5 - 3.99']),('3.8/4.0',['3.5 - 4.0','3.0 - 4.0']),('3.495/4.0',['3.0 - 3.49','3.5 - 3.99'])])
+@pytest.mark.parametrize('score,options',[('3.61/5.0',['3.5 - 3.99']),('3.61/4.0',['3.5 - 4.0','3.0 - 4.0']),('3.495/4.0',['3.0 - 3.49','3.5 - 3.99'])])
 def test_gpa_range_ambiguity_and_unsupported_scale_do_not_cache(store,job,score,options):
     store.put_facts({'gpa':score})
     f={'label':'What is your cumulative GPA?*','type':'select','options':options,'required':True,'maxlength':-1}

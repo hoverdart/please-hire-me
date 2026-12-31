@@ -1,0 +1,6 @@
+# Keep maintainer instructions and local operations records out of public source archives.
+/CLAUDE.md export-ignore
+/AGENTS.md export-ignore
+/IMPLEMENTATION.md export-ignore
+/MIGRATION.md export-ignore
+/docs/baseline-*.md export-ignore

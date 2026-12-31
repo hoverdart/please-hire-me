@@ -840,15 +840,15 @@ def test_attachment_and_question_preflight_fail_before_an_intent(store, change):
 
 @pytest.mark.parametrize('is_embedded', [False, True])
 def test_education_uses_only_a_correlated_official_id_for_the_approved_school(store, is_embedded):
-    store.put_facts({'school': 'University of California, Berkeley'})
-    school = field(3, 'school--0', 'School', kind='combobox', options=['University of California, Berkeley'], section='education')
+    store.put_facts({'school': 'Fixture State University'})
+    school = field(3, 'school--0', 'School', kind='combobox', options=['Fixture State University'], section='education')
     browser, job, package, aid, state, data = setup_native(store, extra_fields=[school])
     if is_embedded:
         embedded(browser, state)
     with pytest.raises(Blocked, match='unsupported_form'):
         GreenhouseSubmission(browser, job, package, aid)
-    read = SimpleNamespace(url='https://boards.greenhouse.io/v1/boards/acme/education/schools?term=Berkeley&page=1', method='GET')
-    response = SimpleNamespace(request=read, status=200, json=lambda: {'items': [{'id': 456, 'text': 'University of California, Berkeley'}]})
+    read = SimpleNamespace(url='https://boards.greenhouse.io/v1/boards/acme/education/schools?term=Fixture&page=1', method='GET')
+    response = SimpleNamespace(request=read, status=200, json=lambda: {'items': [{'id': 456, 'text': 'Fixture State University'}]})
     observe_upload(browser, response, None)
     guard = GreenhouseSubmission(browser, job, package, aid)
     store.begin_submit(aid)

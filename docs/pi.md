@@ -156,7 +156,7 @@ Confirm history and documents in the dashboard. Restore the saved interval with 
 
 ## Two workers sharing one applicant
 
-Two Pis on different networks can apply in parallel, which also spreads Workday traffic over two public IP addresses. They never share a ledger. Instead they coordinate through the applicant's Gmail account (applicant decision, 2026-12-05):
+Two Pis can apply in parallel. Each keeps its own ledger and coordinates through the applicant’s Gmail account. Keep the normal rate limits and backoff on both hosts.
 
 - Each recognized employer board belongs to one worker. The worker hashes the official board name after applying the configured company aliases. This keeps a posting with one worker even if two feeds spell the employer differently. Other postings use the normalized employer name. The other workers report `peer_owned` in their screening skips.
 - After each change, and at least every six hours, a worker mails itself a compressed list of every posting it submitted or may have submitted (subject `HireMeMaybe worker sync from <node>`). Every worker skips those postings, and the same role under another link (`peer_applied`). A Gmail filter on that subject can skip the inbox.
@@ -164,11 +164,11 @@ Two Pis on different networks can apply in parallel, which also spreads Workday 
 - Only messages carrying Gmail's SENT label, from and to the applicant, are read. A list can only suppress applications.
 - Batch reports leave out holds at another worker's employers, so each held item is reported once.
 
-Set up both workers from one history. Pause the running worker, create a backup there and restore it on the second Pi into a new directory (see *Move an existing workspace*). Then set the same node list on both, with each one's own name, and resume:
+Set up both workers from one history. Pause the running worker, create a backup there and restore it on the second Pi into a new directory (see *Move an existing workspace*). Use the same node list on both machines. Replace the last argument with the local node name on each host. For example, configure `worker-a` as follows and use `worker-b` as the last argument on the second machine.
 
 ```bash
 .venv/bin/python -I -c 'import sys;from hireme.store import Store
-s=Store(sys.argv[1]);s.update_settings({"peer_coordination":{"enabled":True,"node":sys.argv[2],"nodes":["second-sv","sv-pi"],"stale_hours":12}})' ~/.local/share/please-hire-me second-sv
+s=Store(sys.argv[1]);s.update_settings({"peer_coordination":{"enabled":True,"node":sys.argv[2],"nodes":["worker-a","worker-b"],"stale_hours":12}})' ~/.local/share/please-hire-me worker-a
 ```
 
-Confirm each worker's facts separately after the restore. Keep the node list and company aliases identical on both hosts. When changing ownership rules, stop both timers, wait for both service runs to finish, deploy the same revision to both hosts with `scripts/deploy_pi.sh`, refresh the peer lists and then restart the timers.
+Confirm each worker's facts separately after the restore. Keep the node list and company aliases identical on both hosts. Resume each worker after checking these settings. When changing ownership rules, stop both timers, wait for both service runs to finish, deploy the same revision to both hosts with `scripts/deploy_pi.sh`, refresh the peer lists and then restart the timers.

@@ -113,7 +113,7 @@ components:
 
 A quiet, practical job-search workspace with a little warmth. A pale blue canvas, white work surfaces and dark ink keep records readable; cobalt defines actions and selection, while apricot supplies a small warm accent. Compact typography, open space and separator rows give dense application evidence a clear hierarchy.
 
-This records the finished framework-free dashboard in `hireme/static/style.css`, `index.html`, `app.js` and `workspace.js`, including the final CSS cascade. The user-approved replacement identity is HireMeMaybe with Cobalt + Apricot; the Daily brief composition is recorded in the [surface brief](.impeccable/surfaces/daily-brief.md). The [README screenshot provenance](docs/images/application-desk-demo.provenance.md) identifies the synthetic source and verification limits.
+The dashboard uses the markup and styles in `hireme/static/`. The [Daily brief screenshot notes](docs/images/application-desk-demo.provenance.md) identify the synthetic data and verification limits.
 
 **Key Characteristics:**
 

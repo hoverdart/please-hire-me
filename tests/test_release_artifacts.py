@@ -17,6 +17,8 @@ from scripts.check_release_artifacts import audit_archive, main, validate
     'release/.env.production', 'release/client_secret.json', 'release/private.key',
     'release/ledger.sqlite3-wal', 'release/.git/config',
     'release/Browser/Default/Cookies', 'release/screenshots/private.jpg',
+    'release/CLAUDE.md', 'release/AGENTS.md', 'release/docs/baseline-2030-02.md',
+    'release/MIGRATION.md', 'release/implementation.md',
 ])
 def test_private_runtime_file_classes_are_rejected_without_echoing_names(name):
     with pytest.raises(ValueError) as error:
@@ -86,3 +88,24 @@ def test_unreadable_archive_is_reported_without_a_traceback(tmp_path, capsys):
         main([str(path)])
     assert error.value.code == 1
     assert 'Unreadable release archive' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('test,helper', [
+    ('test_ci_test_runner.py', 'run_ci_tests.py'),
+    ('test_dependency_audit.py', 'audit_dependencies.py'),
+    ('test_release_artifacts.py', 'check_release_artifacts.py'),
+])
+def test_source_distribution_includes_imported_test_helpers(tmp_path, test, helper):
+    path = tmp_path / 'source.tar.gz'
+    with tarfile.open(path, 'w:gz') as archive:
+        archive.addfile(tarfile.TarInfo('package/tests/' + test))
+        archive.addfile(tarfile.TarInfo('unrelated/scripts/' + helper))
+        directory = tarfile.TarInfo('package/scripts/' + helper)
+        directory.type = tarfile.DIRTYPE
+        archive.addfile(directory)
+    with pytest.raises(ValueError, match='missing a test helper'):
+        audit_archive(path)
+    with tarfile.open(path, 'w:gz') as archive:
+        archive.addfile(tarfile.TarInfo('package/tests/' + test))
+        archive.addfile(tarfile.TarInfo('package/scripts/' + helper))
+    audit_archive(path)
