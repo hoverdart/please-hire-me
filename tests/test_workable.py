@@ -180,7 +180,11 @@ def test_general_start_questions_use_the_confirmed_earliest_start(label):
     assert field_key('When can you start the internship?') == 'internship_start'
 
 
-def test_separate_calling_code_is_part_of_the_verified_phone(store):
+@pytest.mark.parametrize('classes', [
+    'iti--separate-dial-code',
+    'iti--input-container iti--has-country-selector iti--show-flags iti--inline-country-selector',
+])
+def test_separate_calling_code_is_part_of_the_verified_phone(store, classes):
     from hireme.answers import resolve
     from hireme.browser_agent import AdaptiveBrowser
     from hireme.browser_observation import observe
@@ -189,12 +193,15 @@ def test_separate_calling_code_is_part_of_the_verified_phone(store):
     with AdaptiveBrowser(store, test_url='http://127.0.0.1') as browser:
         browser.job = workable_job()
         browser.current_host = browser.job['host']
-        browser.page.set_content('''
+        browser.page.set_content(f'''
             <label for="tel">Phone</label>
-            <div class="iti iti--separate-dial-code">
-              <button type="button" class="iti__selected-country">
-                <span class="iti__selected-dial-code">+1</span></button>
-              <input id="tel" name="phone" type="tel" required>
+            <div class="iti {classes}">
+              <div class="iti__country-container">
+                <button type="button" class="iti__selected-country">
+                  <span class="iti__selected-dial-code">+1</span></button>
+                <div hidden><span class="iti__dial-code">(+44)</span></div>
+              </div>
+              <input id="tel" class="iti__tel-input" type="tel" maxlength="255">
             </div>''')
         field = observe(browser.page)['fields'][0]
         answer = resolve(store, browser.job['host'], field, context=browser.job)
@@ -229,6 +236,9 @@ def test_separate_calling_code_is_part_of_the_verified_phone(store):
         assert not browser._matches(answer)
         dial.evaluate("e=>{e.hidden=false;e.after(e.cloneNode(true))}")
         assert not browser._matches(answer)
+        with pytest.raises(Blocked, match='phone_country_review'):
+            browser._fill_ui(answer)
+        dial.evaluate_all("nodes=>nodes.forEach(e=>e.remove())")
         with pytest.raises(Blocked, match='phone_country_review'):
             browser._fill_ui(answer)
 
