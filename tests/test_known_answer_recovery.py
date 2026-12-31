@@ -159,3 +159,36 @@ def test_ashby_city_lookup_inspects_and_preserves_the_city_selection(store,job):
     store.put_facts({'city':'Another City'})
     with pytest.raises(Blocked,match='missing_fact'):
         resolve(store,'jobs.ashbyhq.com',field,context=job)
+
+
+def test_entire_program_duration_has_to_fit_confirmed_schedule(store,job,package):
+    from hireme.application_preferences import fixed_summer_program_dates
+    store.put_facts({'advertised_internship_dates':'Yes','advertised_work_schedule':'Yes',
+                     'summer_2027_available':'Yes','max_weekly_hours':'40',
+                     'internship_start':'2027-06-01','internship_end':'2027-08-20'})
+    role={**job,'title':'2027 Summer Intern – Quantitative Modeling',
+          'description':'Build software for a summer internship.', '_employer_posting_read':'fixture'}
+    label='Will you be available full-time (40 hours per week) for the entire duration of the internship (June 2 – August 5, 2027)?*'
+    control=question(label,['Yes','No'],type='combobox')
+    answer=resolve(store,job['host'],control,context=role)
+    assert answer['value']=='Yes'
+    assert set(answer['provenance']['application_preference']['facts'])=={
+        'internship_start','internship_end','advertised_internship_dates','advertised_work_schedule',
+        'summer_2027_available','max_weekly_hours'}
+    package.update(answers=[answer],steps=[],facts_hash=digest(store.facts()))
+    validate_package(store,role,package)
+    for change in [{'label':label.replace('June 2','May 30')},{'label':label.replace('August 5','August 27')},
+                   {'label':label.replace('June 2','June 31')},{'label':label.replace('2027','2028')},
+                   {'help_text':'This requires weekend travel.'},{'options':['Yes','Prefer not to answer']}]:
+        assert fixed_summer_program_dates({**control,**change},role,store.facts()) is None
+    for change in [{'_employer_posting_read':None},{'description':'Our dates are June 6 – August 11, 2027.'},
+                   {'title':'2027 Fall Internship'}]:
+        assert fixed_summer_program_dates(control,{**role,**change},store.facts()) is None
+    for key,value in [('advertised_internship_dates','No'),('advertised_work_schedule','No'),
+                      ('summer_2027_available','No'),('max_weekly_hours','20')]:
+        facts=store.facts()
+        facts[key]['value']=value
+        assert fixed_summer_program_dates(control,role,facts) is None
+    facts=store.facts()
+    del facts['max_weekly_hours']
+    assert fixed_summer_program_dates(control,role,facts) is None

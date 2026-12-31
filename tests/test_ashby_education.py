@@ -99,7 +99,9 @@ def test_changed_native_schema_is_rejected(key,value):
 @pytest.mark.parametrize('mode,record,renderer',
     [(mode,record,'repeat') for mode in ['live','prepare','rejected_ack','unknown_control','changed_title']
      for record in ['current','completed','optional_unknown']]+
-    [('live','current',renderer) for renderer in ['single','dates_only','two_rows','delete_extra','restored','delayed_attachment']]+
+    [('live','current',renderer) for renderer in ['single','dates_only','two_rows','delete_extra','restored','delayed_attachment',
+                                                'optional_entry','required_entry']]+
+    [('requirement_changed','current',r) for r in ['required_entry','optional_entry']]+
     [(mode,'current','repeat') for mode in ['changed_month','outside_control','attachment_rejected']])
 def test_browser_compound_history_suppresses_partial_edits_and_requires_exact_ack(store,monkeypatch,mode,record,renderer):
     monkeypatch.setattr('hireme.browser.public_host',lambda host:True)
@@ -108,6 +110,7 @@ def test_browser_compound_history_suppresses_partial_edits_and_requires_exact_ac
     history(store,**changes);remote={};saves=[];final=[];searches=[];violations=[]
     if renderer=='two_rows':history(store,degree='M.S.',start='2026-01')
     metadata={**META}
+    if renderer=='required_entry':metadata['isNullable']=True
     if renderer=='single':metadata['isRepeatable']=False
     if renderer=='dates_only':metadata.update(degree='excluded',major='excluded')
     job={'id':digest(REQ),'url':f'https://jobs.ashbyhq.com/acme/{REQ}','host':'jobs.ashbyhq.com',
@@ -121,6 +124,8 @@ def test_browser_compound_history_suppresses_partial_edits_and_requires_exact_ac
     def official():
         f=form(remote);f['sections'][0]['fieldEntries'].append({'id':RENDER+'_'+PATH,'field':metadata,
             'fieldValue':{'value':remote[PATH]} if PATH in remote else None})
+        if renderer in {'optional_entry','required_entry'}:
+            f['sections'][0]['fieldEntries'][-1]['isRequired']=renderer=='required_entry'
         f['formControls']=[{'identifier':action,'title':'Submit','__typename':'FormControl'}]
         return documents.form(f)
     native={'operationName':'ApiSubmitSingleApplicationFormAction',
@@ -132,6 +137,8 @@ def test_browser_compound_history_suppresses_partial_edits_and_requires_exact_ac
         return '<div id="'+PATH+'-'+key+'"><select><option value="">Month...</option>'+''.join(f'<option value="{m}">{calendar.month_name[m]}</option>' for m in range(1,13))+'</select><select><option value="">Year...</option>'+''.join(f'<option value="{y}">{y}</option>' for y in [2025,2026,2028])+'</select></div>'
     education='<div data-field-path="'+PATH+'" data-field-entry-id="'+RENDER+'_'+PATH+'"><label class="ashby-application-form-question-title">Education History</label><div class="ashby-application-form-input-education-entry"><input role="combobox" class="ashby-application-form-input-autocomplete" aria-controls="schools"><div role="listbox" id="schools" hidden><div role="option">'+SCHOOL+'</div></div><input id="'+PATH+'-degree"><input id="'+PATH+'-major">'+date('startDate')+date('endDate')+'<input type="checkbox" id="'+PATH+'-isCurrent"></div></div>'
     education=education.replace('class="ashby-application-form-input-education-entry"','data-education-row class="ashby-application-form-input-education-entry"')
+    if (renderer=='required_entry') != (mode=='requirement_changed'):
+        education=education.replace('ashby-application-form-question-title','ashby-application-form-question-title _required_fixture')
     if renderer=='single':education=education.replace('class="ashby-application-form-input-education-entry"','class="single-education"')
     if renderer=='dates_only':
         for key in ('degree','major'):education=education.replace('<input id="'+PATH+'-'+key+'">','')
@@ -206,7 +213,10 @@ document.querySelector('form').onsubmit=async e=>{e.preventDefault();await fetch
             if route.request.method=='GET':route.fulfill(status=200,content_type='text/html',body=html)
             else:browser._route(Route(route))
         browser.page.route('**/*',serve)
-        if mode in {'unknown_control','changed_title','rejected_ack','changed_month','outside_control','attachment_rejected'}:
+        if mode=='requirement_changed':
+            with pytest.raises(Blocked,match='form_changed'):browser.apply(job,live=True)
+            assert not saves and not final and not documents.operations
+        elif mode in {'unknown_control','changed_title','rejected_ack','changed_month','outside_control','attachment_rejected'}:
             reason={'unknown_control':'unsupported_widget','changed_title':'form_changed','rejected_ack':'ashby_draft_save_failed','changed_month':'unsupported_widget','outside_control':'unsupported_widget','attachment_rejected':'upload_verification_failed'}[mode]
             with pytest.raises(Blocked,match=reason):browser.apply(job,live=True)
             assert not final
@@ -214,7 +224,7 @@ document.querySelector('form').onsubmit=async e=>{e.preventDefault();await fetch
         else:assert browser.apply(job,live=mode=='live')==('confirmed' if mode=='live' else 'prepared')
     assert bool(final)==(mode=='live')
     assert not violations
-    if mode not in {'unknown_control','changed_title','changed_month','outside_control'}:
+    if mode not in {'unknown_control','changed_title','changed_month','outside_control','requirement_changed'}:
         # One discovery search, restoration to blank, then native selection.
         if renderer=='repeat':assert searches==([SCHOOL,''] if mode=='attachment_rejected' else [SCHOOL,'',SCHOOL])
         assert store.db.execute("SELECT COUNT(*) FROM events WHERE kind='ashby_school_lookup'").fetchone()[0]==1

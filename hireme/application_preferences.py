@@ -307,14 +307,23 @@ def fixed_summer_program_dates(field,job,facts):
     """Answer explicit availability and date controls from one verified program."""
     label=' '.join(field['label'].split()).rstrip(' *✱')
     dates=re.fullmatch(r'Are you available to work full-time \(40 hours per week\) between '+_SUMMER_RANGE+r'\?',label,re.I)
+    duration=re.fullmatch(r'Will you be available full-time \(40 hours per week\) for the entire duration of the internship \('
+                          +_SUMMER_RANGE+r'\)\?',label,re.I)
     start=(field.get('type')=='date' and not field.get('options') and
            re.fullmatch(r'What is your earliest preferred start date if hired\?',label,re.I))
-    if not (dates or start) or not job.get('_employer_posting_read'):
+    if not (dates or duration or start) or not job.get('_employer_posting_read'):
         return None
     revisions=_revisions(facts,'advertised_internship_dates','advertised_work_schedule','summer_2027_available')
     from .policy import _summer_2027,employment_kind
     if not revisions or employment_kind(job)!='internship' or not _summer_2027(job):return None
     description=' '.join(job.get('description','').split())
+    hours=facts.get('max_weekly_hours')
+    if hours:
+        if not re.fullmatch(r'\d{1,2}',hours['value']) or int(hours['value'])<40:return None
+        revisions['max_weekly_hours']=hours['revision']
+    if duration and (not hours or field.get('help_text') or field.get('type') not in {'radio','select','yesno','combobox'}
+                     or len(field.get('options',[]))!=2 or not _affirmative(field,r'no')):
+        return None
     posting=re.finditer(r'\b(?:full[ -]time for the entire program,?|full[ -]time availability to participate from)\s+'
                         +_SUMMER_RANGE+r'\b',description,re.I)
     def bounds(match):
@@ -322,6 +331,11 @@ def fixed_summer_program_dates(field,job,facts):
         return date(2027,_SUMMER_MONTHS[first.casefold()],int(day)),date(2027,_SUMMER_MONTHS[last.casefold()],int(final))
     try:
         periods={bounds(match) for match in posting}
+        if duration:
+            # This control specifies the entire placement. Reject other
+            # advertised windows, even if both fit the applicant's summer.
+            periods.add(bounds(duration))
+            periods.update(bounds(m) for m in re.finditer(_SUMMER_RANGE,description,re.I))
         if len(periods)!=1:return None
         first,last=periods.pop()
         available_from=date.fromisoformat(facts['internship_start']['value'])

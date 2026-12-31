@@ -10,7 +10,7 @@ from .field_context import (APPLICANT_VIDEO_LINK, DESIRED_TOTAL_COMPENSATION, EM
 from .answer_context import GENERIC_WORK_COUNTRY, employment_country_question, work_country_location, us_city_location
 
 # Bump when deterministic resolution changes so unattempted holds can recheck.
-AUTOMATIC_ANSWER_VERSION=53
+AUTOMATIC_ANSWER_VERSION=54
 ROLE_START_QUESTION = re.compile(
     r'(?:(?:when can you start|when (?:are you|would you be) available to start)'
     r'(?: (?:the|this) (?:new )?(?:role|position|job))?'

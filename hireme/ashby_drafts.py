@@ -308,7 +308,8 @@ class AshbyDraft:
                 raise Blocked('ashby_draft_unsupported','A visible Ashby control has no reviewed native identity or encoding')
             requirement=matches[0].get('required',{}).get(path)
             if type(requirement) is bool and requirement!=bool(field.get('required')):
-                raise Blocked('form_changed','The native question requiredness differs from its visible control')
+                raise Blocked('form_changed','The native question requiredness differs from its visible control: '
+                              +str(field.get('label',''))[:150])
         for answer in answers:
             field=answer['field'];path=field.get('ashby_path');entry=field.get('ashby_entry_id','')
             if field.get('ashby_texting_consent'):

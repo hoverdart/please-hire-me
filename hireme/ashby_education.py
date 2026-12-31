@@ -138,7 +138,7 @@ def snapshot(browser,fields):
         if all(metadata.get(k)=='excluded' for k in KEYS[1:]):output.append(field);continue
         if entry in seen:continue
         seen.add(entry);spec=schema(metadata)
-        virtual={**field,'label':metadata['title'],'type':'ashby_education','required':not metadata.get('isNullable',True),
+        virtual={**field,'label':metadata['title'],'type':'ashby_education',
                  'options':[],'value':'','education_schema':spec,'school_options':[]}
         validate_controls(browser,virtual)
         title=wrapper(browser,virtual).locator(':scope > .ashby-application-form-question-title')
@@ -146,6 +146,16 @@ def snapshot(browser,fields):
         if title.count()!=1 or normalize(title.inner_text())!=normalize(metadata['title']):
             raise Blocked('form_changed','Education question changed')
         draft=browser.ashby_draft
+        # The outer question can be optional even when a nonempty row must
+        # supply a school. Check its own heading against the exact field entry.
+        render=entry[:-len(path)-1]
+        requirement=draft.forms[render].get('required',{}).get(path)
+        marked=('_required_' in (title.get_attribute('class') or '')
+                or title.get_attribute('aria-required')=='true'
+                or bool(re.search(r'[*✱]',title.inner_text())))
+        if requirement is not None and (type(requirement) is not bool or requirement!=marked):
+            raise Blocked('form_changed','Education heading and native requirement disagree')
+        virtual['required']=marked or (requirement is None and not metadata.get('isNullable',True))
         histories=browser.store.history_entries('education')
         lookup=(entry,tuple(h['values']['institution'] for h in histories))
         if lookup in draft.education_lookups:

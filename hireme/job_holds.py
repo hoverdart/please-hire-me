@@ -291,6 +291,8 @@ def dependency(store, job, kind, reason=None, *, legacy_information=False, infor
     if reason=='ashby_draft_unsupported':
         from .ashby_drafts import VERSION
         data['ashby_draft']=VERSION
+    if reason=='form_changed' and job.get('host')=='jobs.ashbyhq.com':
+        data['education_heading']=1
     if reason=='upload_verification_failed' and job['host']=='jobs.ashbyhq.com':
         from .ashby_attachments import VERSION
         data['ashby_attachments']=VERSION
