@@ -262,6 +262,10 @@ def queue_report(store, run_id):
                       if uncertainty_pause else
                       'Preparation mode: this batch could only prepare drafts; no applications were submitted.'
                       if detail.get('mode') == 'prepare' else '')
+    login_needed=(run['status']=='blocked' and detail.get('phase')=='preflight'
+                  and detail.get('reason')=='provider_unavailable')
+    if login_needed:
+        control_notice='The worker stopped before screening. '+REASON_GUIDANCE['provider_unavailable'][1]
     if control_notice:notices = [control_notice, *notices]
     def recorded_count(key):
         value=detail.get(key)
@@ -320,9 +324,16 @@ def queue_report(store, run_id):
         WHERE e.kind='batch_attention_report' AND e.timestamp>=? AND o.recipient=?
         AND o.state IN ('pending','sending','sent','uncertain')''',(start,email)))
     if idle and attention and not already_reported:idle=False
+    if login_needed:
+        # A persistent login outage needs at most one alert per owner and
+        # local day. Keep every failed schedule visible in local history.
+        idle=bool(store.db.execute("""SELECT 1 FROM report_outbox
+            WHERE recipient=? AND created>=? AND subject=? AND state IN ('pending','sending','sent','uncertain')
+            AND id!=? LIMIT 1""",(email,start,'Applications stopped — check the model connection',run_id)).fetchone())
     state='suppressed' if idle else 'pending' if enabled else 'disabled'
     with store.transaction():
-        subject = ("Applications paused — verify the latest submission" if uncertainty_pause else
+        subject = ("Applications stopped — check the model connection" if login_needed else
+                   "Applications paused — verify the latest submission" if uncertainty_pause else
                    "Applications paused — earlier items need review" if paused else
                    "Draft preparation update" if detail.get('mode') == 'prepare' else
                    f"Application update: {run['submitted']} confirmed"

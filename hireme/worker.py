@@ -164,6 +164,23 @@ def _browser_timeout(error):
     return type(error).__name__=='TimeoutError' and type(error).__module__.split('.')[0] in {'patchright','playwright'}
 
 
+def _record_preflight_stop(store, started, reason):
+    """Surface restricted scheduler failures even when no batch could start."""
+    rid=uuid.uuid4().hex
+    detail={'mode':'live','phase':'preflight','attempts':0,'confirmed':0,'reason':reason}
+    store.db.execute("INSERT INTO runs(id,started,finished,status,detail) VALUES(?,?,?,'blocked',?)",
+                     (rid,started,now(),json.dumps(detail)))
+    # If the model login has lapsed the existing owner report channel can
+    # still work. Never exercise mail on an invalid rollout or mail check.
+    if reason=='provider_unavailable' and store.settings()['gmail_reports']:
+        try:
+            from .reports import queue_report,flush_reports
+            queue_report(store,rid)
+            flush_reports(store)
+        except Exception as error:
+            store.event('batch_report_failed',rid,{'reason':getattr(error,'reason',type(error).__name__)})
+
+
 def cycle(store,repo,discover=True,live=True,limit=None,browser_factory=Browser,max_attempts=None,job_ids=None,requested_generation=None):
     with worker_lock(store.root):
         from .rollout import check as check_rollout
@@ -173,7 +190,13 @@ def cycle(store,repo,discover=True,live=True,limit=None,browser_factory=Browser,
         # update invalidates its rollout pin. Explicit preparation and every
         # enabled run still need the current rollout checks.
         if not paused_at_start:
-            live=check_rollout(store,live=live,job_ids=job_ids)
+            started=now()
+            try:
+                live=check_rollout(store,live=live,job_ids=job_ids)
+            except Blocked as error:
+                if live and store.settings()['rollout_stage']=='restricted':
+                    _record_preflight_stop(store,started,error.reason)
+                raise
         store.recover()
         from .reports import recover_reports
         recover_reports(store)
