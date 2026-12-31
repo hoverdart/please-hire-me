@@ -10,8 +10,11 @@ from .field_context import (APPLICANT_VIDEO_LINK, DESIRED_TOTAL_COMPENSATION, EM
 from .answer_context import GENERIC_WORK_COUNTRY, employment_country_question, work_country_location, us_city_location
 
 # Bump when deterministic resolution changes so unattempted holds can recheck.
-AUTOMATIC_ANSWER_VERSION=51
-ROLE_START_QUESTION = re.compile(r'(?:when can you start the new role|when is the earliest you would want to start working with us)[? *]*', re.I)
+AUTOMATIC_ANSWER_VERSION=52
+ROLE_START_QUESTION = re.compile(
+    r'(?:(?:when can you start|when (?:are you|would you be) available to start)'
+    r'(?: (?:the|this) (?:new )?(?:role|position|job))?'
+    r'|when is the earliest you (?:would (?:want|like) to|could|can) start(?: working(?: with us)?)?)[? *✱:]*', re.I)
 PRIMARY_WORK_LOCATION = re.compile(r'where will you primarily be working from if hired[? *]*', re.I)
 INDUSTRY_YEARS_QUESTION = re.compile(r'how many years of industry experience do you have[? *]*', re.I)
 WRITING_SOURCE_VERSION = 4
@@ -198,9 +201,7 @@ def field_key(label):
     if re.fullmatch(r'if given a return offer(?: \(not guaranteed\))?,? what year would you be able to start',label):return 'fulltime_start'
     if re.fullmatch(r'(?:what is your )?(?:earliest (?:available )?start(?: date)?|available start date|start date availability)',label):return 'earliest_start'
     if re.fullmatch(r'what is the earliest date you are available to start (?:this|the) (?:position|role|job)',label):return 'earliest_start'
-    if re.fullmatch(r'when can you start(?: (?:the|this) (?:new )?(?:role|position|job))?'
-                    r'|when (?:are you|would you be) available to start(?: (?:the|this) (?:role|position|job))?'
-                    r'|when is the earliest you (?:would (?:want|like) to|could|can) start(?: working(?: with us)?)?',label):return 'earliest_start'
+    if ROLE_START_QUESTION.fullmatch(label):return 'earliest_start'
     if re.search(r'\bhigh school\b',label):
         # "Month and year" asks for the confirmed month, not only its year.
         if re.search(r'graduat',label) and re.search(r'\bmonth\b',label) and re.search(r'\byear\b',label):return 'high_school_graduation'
@@ -1223,12 +1224,13 @@ def _finra_license_followup(label,context):
 
 
 def _role_start_key(context):
+    if not context.get('title'):return None
     from .policy import employment_kind
     return {'internship': 'internship_start', 'new-grad': 'fulltime_start'}.get(employment_kind(context))
 
 
 def _field_fact_key(store,label,context):
-    if ROLE_START_QUESTION.fullmatch(label.strip()):
+    if ROLE_START_QUESTION.fullmatch(' '.join(label.split())):
         return _role_start_key(context)
     key=field_key(label)
     if key in {'internship_start','internship_end'}:
@@ -1243,7 +1245,7 @@ def _field_fact_key(store,label,context):
 
 def _compatible_field(key, field, context=None):
     label=field['label']
-    if ROLE_START_QUESTION.fullmatch(label.strip()):
+    if ROLE_START_QUESTION.fullmatch(' '.join(label.split())):
         return key is not None and key == _role_start_key(context or {})
     if key=='location' and PRIMARY_WORK_LOCATION.fullmatch(label.strip()):
         location=(context or {}).get('location','')
@@ -1783,6 +1785,7 @@ def resolve(store, host, field, provider=None, context=None):
     # This historical date cannot be inferred from a college start date. It
     # must use the explicit fact, including when older model writing is cached.
     explicit_year=field_key(label)=='high_school_graduation_year'
+    exact_date=field_key(label) in {'internship_start','internship_end','fulltime_start'} or ROLE_START_QUESTION.fullmatch(' '.join(label.split()))
     exact_name=field.get('type')=='text' and field_key(label)=='full_name' and 'full_name' in store.facts()
     graduation_confirmation=_graduation_confirmation(store,field) or _closest_graduation_month(store,field)
     saved=None if graduation_confirmation or student_confirmation else store.saved_answer(host,label,options,field=field,context=context)
@@ -1843,7 +1846,7 @@ def resolve(store, host, field, provider=None, context=None):
     # Chronological confirmations still use the current confirmed dates.
     from .page_answers import cached as page_cached
     stale_writing=None
-    writing=None if protected or exact_name or explicit_year or student_confirmation or graduation_confirmation or saved else (page_cached(store,host,field,context) or store.writing_answer(host,label,options))
+    writing=None if protected or exact_name or exact_date or explicit_year or student_confirmation or graduation_confirmation or saved else (page_cached(store,host,field,context) or store.writing_answer(host,label,options))
     if writing:
         try:
             _validate_writing(store,writing)

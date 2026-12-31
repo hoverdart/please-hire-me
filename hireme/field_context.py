@@ -75,8 +75,17 @@ def availability_conflict(field, job):
     return bool(posting_years and question_years.isdisjoint(posting_years))
 
 
+# The outcome of another application may change at any time. Neither a resume
+# nor an old generated answer establishes a current offer or decision deadline.
+CURRENT_OFFER = re.compile(
+    r'\b(?:(?:current|active|outstanding|pending|other|competing|existing|accepted|received) (?:job )?offers?'
+    r'|(?:have|hold|received|accepted) (?:an?|any|other|another) (?:other |job )?offers?'
+    r'|(?:offer|decision|recruiting[- ]process) deadlines?)\b', re.I)
+
+
 def protected_from_model(field):
     label=field['label']
+    if CURRENT_OFFER.search(' '.join((label,field.get('help_text') or ''))):return True
     if communication_preference(field) and re.search(r'\b(?:consent|receive|receiving|opt[ -]?in|sign up)\b',label,re.I):
         return True
     if (OFFICE_COMMUTE.search(label) or SENSITIVE_IDENTITY.fullmatch(label.strip())
@@ -134,7 +143,7 @@ def model_derivable(field):
             or re.search(r'\b(?:consent|receive|receiving|opt[ -]?in|sign up)\b',field['label'],re.I)):
         return False
     text=' '.join((field['label'],field.get('help_text') or ''))
-    if APPLICANT_VIDEO_LINK.search(field['label']) or NEVER_MODEL.search(text):return False
+    if APPLICANT_VIDEO_LINK.search(field['label']) or NEVER_MODEL.search(text) or CURRENT_OFFER.search(text):return False
     # Pay answers come only from the confirmed salary fact, deterministically.
     from .compensation import disclosed_hourly_rate
     return not (DESIRED_TOTAL_COMPENSATION.fullmatch(field['label'].strip())

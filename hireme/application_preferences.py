@@ -162,6 +162,38 @@ _BAY_AREA = (r'bay area|san francisco|\bsf\b|palo alto|mountain view|menlo park|
 OFFICE_RELOCATION = ('This role is fully in-office, five days a week. Are you able to meet this requirement, '
                      'and/or are you open to relocating to meet this requirement?')
 
+_NAMED_OFFICE = re.compile(
+    r'(?:Are you able to work out of our San Francisco or New York office (?:4|four) days per week(?: \(Wednesdays WFH\))?\?'
+    r'|We follow a flexible hybrid model that requires you in our (?:SF|San Francisco) office (?:4|four) days per week\. '
+    r'Are you (?:ok|okay) with this requirement\?["”]?'
+    r'|Are you currently located in,? or willing to relocate to,? the Greater New York City area and work from our NYC office '
+    r'for the duration of the internship\?)', re.I)
+
+
+def _named_office_answer(field, label, job, facts):
+    if field.get('help_text'):
+        return None
+    from .policy import employment_kind, _summer_2027
+    if 'duration of the internship' in label.casefold() and employment_kind(job) != 'internship':
+        return None
+    offices = []
+    if re.search(r'\b(?:SF|San Francisco)\b', label, re.I):
+        offices.append(r'\b(?:SF|San Francisco)\b')
+    if re.search(r'\b(?:NYC|New York)\b', label, re.I):
+        offices.append(r'\b(?:NYC|New York)\b')
+    if not any(re.search(city, job.get('location', ''), re.I) for city in offices):
+        return None
+    keys = ['onsite', 'advertised_work_schedule', 'relocate']
+    if _summer_2027(job):
+        keys.append('summer_2027_relocate')
+    revisions = _revisions(facts, *keys)
+    if not revisions:
+        return None
+    if sorted(field.get('options', [])) == ['No', 'Yes'] or (
+            not field.get('options') and field.get('type') in {'text','textarea'}):
+        return _answer(field, 'Yes', revisions, job)
+    return None
+
 
 def office_attendance(field, job, facts, settings):
     """In-office or hybrid attendance questions, from confirmed onsite and advertised-schedule facts.
@@ -170,6 +202,8 @@ def office_attendance(field, job, facts, settings):
     confirmed relocation. Relocation assistance, visas and commute stipends stay held.
     """
     label = ' '.join(field['label'].split()).rstrip(' *✱')
+    if _NAMED_OFFICE.fullmatch(label):
+        return _named_office_answer(field, label, job, facts)
     if label==OFFICE_RELOCATION:
         revisions=_revisions(facts,'onsite','advertised_work_schedule','relocate')
         if (revisions and job.get('location') and not field.get('help_text')
@@ -183,7 +217,8 @@ def office_attendance(field, job, facts, settings):
         return None
     if not re.match(r'(?:are|would|can|could|will|do) you\b', label, re.I):
         return None
-    if re.search(r'relocation (?:assistance|package|support)|visa|sponsor|stipend|reimburse|currently employed', label, re.I):
+    if re.search(r'relocation (?:assistance|package|support)|visa|sponsor|stipend|reimburse|currently employed'
+                 r'|\b(?:unable|unwilling|not|without|never|cannot|can.t|don.t)\b', label+' '+(field.get('help_text') or ''), re.I):
         return None
     revisions = _revisions(facts, 'onsite', 'advertised_work_schedule')
     if not revisions:
@@ -209,7 +244,7 @@ def office_attendance(field, job, facts, settings):
                 return None
             revisions.update(moving)
     options = field.get('options', [])
-    value = _affirmative(field, r"yes(?:[,!.]?\s*(?:i am|i'm|i can|i would|absolutely|definitely)[^.]{0,80})?") if options else (
+    value = _affirmative(field, r"yes(?:[,!.]?\s*(?:i am|i'm|i can|i would|absolutely|definitely))?") if options else (
         'Yes' if field.get('type') in {'text', 'textarea'} else None)
     return _answer(field, value, revisions, job) if value else None
 
